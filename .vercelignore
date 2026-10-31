@@ -1,0 +1,12 @@
+src-tauri/
+src/
+tests/
+scripts/
+dist/
+docs/
+marketing/
+node_modules/
+.gstack/
+.git/
+package.json
+package-lock.json
