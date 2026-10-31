@@ -8,7 +8,7 @@
   "originalWritingFilesCompared": 8,
   "originalWritingHashesUnchanged": true,
   "previousAppRecoverableInTrash": "blunted-1.2.0-before-v1.2.1-20261031T085842Z.app",
-  "nativeUiVerification": "Blocked: Mac remained locked at final availability check; post-upgrade native launch/About/autosave-reopen were not observed.",
+  "nativeUiVerification": "Passed: Applications launch; native About Version 1.2.1 (1.2.1); synthetic edit autosaved without manual Save, matched disk and persisted after confirmed full quit and relaunch.",
   "sourceCommit": "24fa3ab840f6afc7aac99a6306007e711dfc0ced",
   "activeAppInventory": [
     "/Applications/blunted.app"
@@ -17,6 +17,18 @@
     "/Applications/blunted.app"
   ],
   "installedFromVerifiedLocalDmg": true,
-  "writingPreservationBoundary": "Hashes compared before launch; post-upgrade native launch/persistence check is pending manual Mac unlock.",
-  "publishedDmgSha256": "db30192afc7298508ca1ec4383848c40db80bf6ed598765996a1d753f46eef43"
+  "writingPreservationBoundary": "All eight original article/history hashes unchanged after verification. Only the separate synthetic article was edited. Preferences may update during normal app operation.",
+  "publishedDmgSha256": "db30192afc7298508ca1ec4383848c40db80bf6ed598765996a1d753f46eef43",
+  "postUpgradeVerification": {
+    "checkedAtUtc": "2026-10-31T13:45:59.388065+00:00",
+    "nativeAboutVersion": "1.2.1 (1.2.1)",
+    "autosaveWithoutManualSave": true,
+    "exactSyntheticBodyOnDisk": true,
+    "quitConfirmedNotRunning": true,
+    "exactSyntheticBodyAfterRelaunch": true,
+    "originalWritingFilesRechecked": 8,
+    "originalWritingHashesUnchanged": true,
+    "appLeftOpen": true,
+    "underlyingReportedStorageFailureReproduced": false
+  }
 }
