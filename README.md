@@ -126,7 +126,8 @@ Linux binaries, code signing / Store distribution.
 
 ## License
 
-Original blunted code is MIT — see `LICENSE`. Bundled Harper is Apache-2.0;
+Original blunted code is proprietary; all rights reserved — see `LICENSE`.
+Distribution is through https://www.useblunted.com. Bundled Harper is Apache-2.0;
 see [third-party notices](THIRD_PARTY_NOTICES.md). Contributing:
 `CONTRIBUTING.md`. Security: `SECURITY.md`.
 
