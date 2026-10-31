@@ -7,6 +7,5 @@ docs/
 marketing/
 node_modules/
 .gstack/
-.git/
 package.json
 package-lock.json
