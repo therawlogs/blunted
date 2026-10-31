@@ -129,3 +129,7 @@ Linux binaries, code signing / Store distribution.
 Original blunted code is MIT — see `LICENSE`. Bundled Harper is Apache-2.0;
 see [third-party notices](THIRD_PARTY_NOTICES.md). Contributing:
 `CONTRIBUTING.md`. Security: `SECURITY.md`.
+
+## Website
+
+The standalone marketing/download site lives in [`website/`](website/README.md). Vercel publishes only its static public files, with no Rust or desktop build. See the website README for root-directory settings.
