@@ -14,6 +14,16 @@ Scope: `/Applications/blunted.app` v1.2.1, existing developer Mac, native comput
 | System cleanup | Temporary Japanese source removed; U.S. only restored; input menu visibility off and Globe action Show Emoji & Symbols restored to observed original values. System keyboard navigation was temporarily enabled for traversal, then restored off. |
 | Writing preservation | All eight original article/history SHA-256 hashes rechecked after testing and unchanged. Private backup retained; no real writing or private library paths included here. App left open on synthetic article. |
 
+## Additional installed-app checks
+
+A second non-destructive pass verified Write and Read at native 200%, and Clarity's original/proposed preview, suggestion selector, Apply/Show passage/Dismiss all reachable by scrolling. Read exposed the test title as heading level 1 and its body as readable text. No suggestion was applied and no article content changed.
+
+Main-view Tab traversal reached Review, Read, More, title, body, word count, both skip links and Articles; activating Skip to article moved focus to the body. Review Tab traversal from Reviewer reached Options, Previous/Next note, All notes, Suggestion, Apply change, Show passage and Dismiss. This closes those specific reachability checks, not complete screen-reader behavior or all dialogs.
+
+A native resize attempt did not establish a reliable narrow viewport; a subsequent corner operation returned windowNotFoundAtPosition. No narrow-width/reflow pass or exact window-size claim is made. Native 100% and Write view were restored. All eight original article/history hashes were rechecked unchanged; synthetic body remained exact and Saved. No product code changed.
+
+[Exact manual VoiceOver, IME and measured accessibility steps](mac-accessibility-manual.md) are supplied for operator completion. Their expected results are not recorded as passes.
+
 ## Still open on this Mac
 
 Actual VoiceOver speech/read order and complete keyboard traversal; genuine IME marked-text conversion, cancellation, commit, Undo and persistence; exhaustive all-view keyboard traversal and modal-focus audit; exhaustive rendered target sizes, contrast/focus and narrow/all-view native 200% reflow. Runtime IPC denial and precise native input-to-frame timing also remain open. The native automation limitations above are not app failures or passing acceptance evidence.
