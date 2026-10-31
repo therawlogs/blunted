@@ -1,6 +1,6 @@
 # blunted website
 
-Static marketing/download site. The publishable files are only `public/index.html` and `public/icon.png`. It does not bundle the editor, user data, Rust, Harper/WASM, or desktop installers. Downloads link to the published GitHub release.
+Static marketing/download site. The publishable files are `public/index.html`, `public/icon.png` and the verified macOS DMG under `public/downloads/`. It does not bundle the editor, user data, Rust, Harper/WASM, or build desktop installers. The Mac installer is a prebuilt release artifact served directly by the website; the private GitHub repo is not a visitor download dependency.
 
 ## Vercel
 
@@ -31,3 +31,5 @@ Production: https://blunted.vercel.app. The Vercel project `therawlogs/blunted` 
 The project Ignored Build Step is `git diff --quiet HEAD^ HEAD -- .`, executed in `website`. Exit 0 skips unchanged website content; exit 1 deploys a website change. Keep `.git/` out of `.vercelignore`: the Git integration needs repository metadata for this comparison, although only `public` is served. First commits or missing comparison history require operator inspection.
 
 Desktop Mac/Windows builds remain separate GitHub Actions workflows triggered by version tags or manual dispatch; Vercel does not run Cargo, Tauri or the root npm build. Root JavaScript CI still runs normally.
+
+Current public download: macOS Apple Silicon v1.2.1 only. Windows and portable download buttons are not published. The DMG matches the recorded release SHA-256 `db30192afc7298508ca1ec4383848c40db80bf6ed598765996a1d753f46eef43`; `/downloads/*` is served as an attachment. No Blob storage is used.
