@@ -18,3 +18,9 @@
 - HTML and mutable assets use `no-store`; versioned installer downloads retain immutable caching. A visible open page checks for changed HTML every minute and on return/focus. Offline/errors leave the page usable.
 - Existing tabs loaded before the freshness script cannot be retroactively updated by new server headers. Future navigations receive the new policy.
 - `node --test website/freshness.test.mjs`: 2 passed. `npm test`: 138 passed. These are browser viewport checks, not physical iPhone/Safari device acceptance.
+
+## 2026-11-01: aligned preview and writing directory
+
+- Unified desktop hero/preview spacing; replaced fixed screenshot panning with a responsive text-based app preview. Article and correction panel stack below 500px; tablet/phone hero stacks below 1000px. No screenshot asset download is needed on the homepage.
+- Replaced bottom account/subscription text with one Written with blunted link. Directory provides logo/home, the two requested HTTPS links, and mailto:hi@useblunted.com submission link.
+- Browser screenshots visually inspected for desktop and 390px phone layout. Phone content scrolls naturally; physical device/Safari verification remains open.
