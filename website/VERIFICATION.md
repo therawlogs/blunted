@@ -10,3 +10,11 @@
 - Initial CLI production deployment passed: https://blunted.vercel.app returned 200, matched the committed HTML SHA-256, had no horizontal overflow at 1440/375px, and download navigation/FAQ worked. Rust source and package.json returned 404.
 - PR #4 merged at e38ee7cf858c80c74ba830ccded3e329ca9a0e33. Git integration triggered automatically. Its first build failed because `.vercelignore` removed `.git/` before the ignored-build comparison. The packaging fix retains Git metadata for the comparison; production confirmation is recorded separately.
 - Website evidence does not establish desktop accessibility or clean-machine acceptance.
+
+## 2026-11-01: mobile readability and freshness
+
+- Replaced accumulated size-reduction overrides with desktop and mobile layouts. Phones/tablets use natural vertical scrolling, 16px introductory text, a 52px CTA and a keyboard/touch-scrollable single screenshot. Desktop remains one screen.
+- Browser measurements: no horizontal document overflow at 320×568, 375×667, 390×844, 768×1024, 844×390, 1280×720 and 1440×900. Download visible before scrolling in each. Mobile is intentionally taller than one viewport.
+- HTML and mutable assets use `no-store`; versioned installer downloads retain immutable caching. A visible open page checks for changed HTML every minute and on return/focus. Offline/errors leave the page usable.
+- Existing tabs loaded before the freshness script cannot be retroactively updated by new server headers. Future navigations receive the new policy.
+- `node --test website/freshness.test.mjs`: 2 passed. `npm test`: 138 passed. These are browser viewport checks, not physical iPhone/Safari device acceptance.
