@@ -601,6 +601,33 @@ test("app: restoring a saved cut retains its exact mixed newlines in an LF desti
   await simulatedHistoryInput(h, "Saved\nmixed\ntext\n" + body, "historyRedo"); assert.equal((await workingCopy(h)).article.body, cutText + body);
 });
 
+test("app: saved cut can edit when an open modal makes the textarea inert", async () => {
+  const h = await appHarness({ docs: [article("one", "Keep useful words here.")], undoableEdits: true });
+  const nativeEdit = h.document.execCommand.bind(h.document);
+  h.document.execCommand = (...args) => h.get("editorialDialog").open ? false : nativeEdit(...args);
+  await openDesk(h, 5, 11);
+  await h.click("deskCutSave");
+  const copy = (await workingCopy(h)).article;
+  assert.equal(copy.body, "Keep  words here.");
+  assert.equal(copy.editorial.cuts[0].text, "useful");
+  assert.equal(h.get("editorialDialog").hidden, true);
+});
+
+test("app: writer alternative can apply when an open modal makes the textarea inert", async () => {
+  const h = await appHarness({ docs: [article("one", "Keep useful words here.")], undoableEdits: true });
+  const nativeEdit = h.document.execCommand.bind(h.document);
+  h.document.execCommand = (...args) => h.get("editorialDialog").open ? false : nativeEdit(...args);
+  await openDesk(h, 0, 4);
+  await h.click("deskAlternativeStart");
+  await h.input("deskAlternativeText", "Retain");
+  await h.click("deskAlternativeSave");
+  await h.click("deskAlternativeApply");
+  const copy = (await workingCopy(h)).article;
+  assert.equal(copy.body, "Retain useful words here.");
+  assert.equal(copy.editorial.alternative.original, "Keep");
+  assert.equal(copy.editorial.alternative.status, "applied");
+});
+
 test("app: applying a writer alternative after a CRLF maps the selection without changing surrounding newline bytes", async () => {
   const body = "First\r\nOriginal selected text.\nLast\rTail";
   const h = await appHarness({ docs: [article("one", body)], undoableEdits: true });

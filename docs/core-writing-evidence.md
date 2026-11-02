@@ -1,6 +1,6 @@
 # Core writing evidence ledger
 
-**Date:** 2 November 2026. **Contract baseline:** `07e95ca50955a8ec60033bb578646b420f8ca80f` plus existing uncommitted sentence-suggestion work. **Overall state:** local implementation candidate; contract completion is not certified. Final integrated local checks passed, while native platform and independent human acceptance remain open.
+**Date:** 2 November 2026. **Contract baseline:** `07e95ca50955a8ec60033bb578646b420f8ca80f` plus existing uncommitted sentence-suggestion work. **Overall state:** v2.0 release candidate; contract completion is not certified. Final integrated local checks passed, while native platform and independent human acceptance remain open.
 
 **Release exception:** After the open gates were explained, the owner explicitly authorized publishing v2.0 with pending gates disclosed. The owner will check Windows; Mac verification is assigned to the implementation agent. No unrun gate is reclassified as passed by this decision.
 
@@ -30,7 +30,7 @@ Source fixtures are permanent evidence locations; session command receipts are u
 | Focused model/UI/sentence/text-state run | 84 passed after additional regression coverage. Earlier run: 68 passed, 1 failed because it expected CRLF inside the LF-normalized textarea display. The corrected fixture asserts LF display and exact canonical CRLF export. | [Passing focused receipt](evidence/core-writing-2026-11-02/focused-tests.txt), [initial failure](evidence/core-writing-2026-11-02/focused-tests-before-crlf.txt). |
 | Emitted-artifact execution | 3 passed: newly built main/analysis worker parity, complete private-data round trip, and emitted Harper WASM execution with external fetch refused. | [Runtime receipt](evidence/core-writing-2026-11-02/bundle-runtime-tests.txt), [bundle-runtime.test.js](../tests/bundle-runtime.test.js). |
 | Isolated macOS debug candidate | Locked/offline native debug build, isolated QA packaging and ad-hoc signature verification passed. Identifier: `app.blunted.core-writing-qa-20261102`. A later partial native UI run exercised Apply/Undo and Read/Write with synthetic prose. | [Artifact hashes](evidence/core-writing-2026-11-02/native-artifact.json), [native UI observations](evidence/core-writing-2026-11-02/native-ui.md), [build](evidence/core-writing-2026-11-02/native-build.txt), [packaging](evidence/core-writing-2026-11-02/native-package.txt). No notarization or complete runtime acceptance. |
-| Full Node suite; portable build; native frontend bundle | `npm test` passed 237/237; `npm run build` and `npm run bundle:tauri` completed. | [Node receipt](evidence/core-writing-2026-11-02/node-tests.txt), [build receipt](evidence/core-writing-2026-11-02/build.txt). |
+| Full Node suite; portable build; native frontend bundle | The initial integrated `npm test` passed 237/237; after the v2 modal edit repair, `npm test` passed 239/239 and both frontend builds completed again. | [Initial Node receipt](evidence/core-writing-2026-11-02/node-tests.txt), [v2 Mac UI and repair observations](evidence/core-writing-2026-11-02/v2-mac-ui.md). |
 | Whitespace/source diff | Whole-tree `git diff --check` and `git show --check HEAD` passed. | Current implementation session. |
 | Synthetic anchoring timing | 63,490 UTF-16 characters, 100 notes and 20 full checkpoints; 30 end insertions: about 6.0 ms median and 6.7 ms p95 in Node. | Session benchmark; no persisted benchmark artifact and no baseline/browser comparison. This is diagnostic only. |
 
@@ -90,12 +90,12 @@ Source fixtures are permanent evidence locations; session command receipts are u
 
 ### R06 — Explicit saved cuts
 
-**Requirement state: Implemented—unverified.** Synthetic capture/failure/restore and round trips pass; real native Undo/restart acceptance remains open.
+**Requirement state: Implemented—unverified.** Native capture, removal, restoration and Undo passed after repairing a reproduced modal edit failure. Restart, failure injection and cross-article restoration remain open.
 
 | Scenario / input and procedure | Environment | Expected and observed | Evidence / limits |
 | --- | --- | --- | --- |
 | C01: Select Markdown with overlapping attribution; save cut; reject native removal. | U | Cut captures exact prose/provenance/context first; failed removal leaves original and accurate message. Passed. | [editorial-ui.test.js](../tests/editorial-ui.test.js), failed-cut case. |
-| C02: Preview restore at a changed article's selected location, with nonempty selection. | U | Insertion does not overwrite selection; cut remains available afterward. Passed. | Same file, restoration case. Real native single-step Undo still required. |
+| C02: Preview restore at a changed article's selected location, with nonempty selection. | U/P | Insertion does not overwrite selection; cut remains available afterward in fixtures. On Mac v2, removal and cursor-selected insertion each used one native undoable edit. | [editorial-ui.test.js](../tests/editorial-ui.test.js), [v2 Mac observations](evidence/core-writing-2026-11-02/v2-mac-ui.md). Cross-article native restore remains open. |
 | C03: Export/import notes+cut+attribution; save/recover through native backups and quota failure. | N/R/U | Saved cut and captured source survive complete copy/recovery; current material remains exportable after failure. Passed for fixtures. | Model round trip, Rust complete-backup fixture, portable quota case. Private saved-cut restart without explicit export is intentionally unavailable. |
 
 ### R07 — Durable named checkpoints
@@ -130,13 +130,13 @@ Source fixtures are permanent evidence locations; session command receipts are u
 
 ### R10 — One author-written alternative
 
-**Requirement state: Implemented—unverified.** Local stale/apply/retarget/retention cases pass; real native Undo/IME and writer comparison remain open.
+**Requirement state: Implemented—unverified.** Local stale/apply/retarget/retention cases pass; native Apply/Undo passed after the modal repair. IME and writer comparison remain open.
 
 | Scenario / input and procedure | Environment | Expected and observed | Evidence / limits |
 | --- | --- | --- | --- |
 | A01: Select prose, enter replacement, save, reopen, inspect original/paragraph/adjacent context. | N/U | One persisted experiment, exact base article/title/body, no second manuscript. Passed. | Model complete round trip and UI alternative context tests. |
 | A02: Edit notes only, then canonical title/body; try Apply and retarget. | N/U | Notes do not stale; canonical changes disable Apply while preserving replacement; retarget requires a current selection. Passed. | Model staleness and UI controller title/apply tests. |
-| A03: Reject saving text/closing, apply once, retain original/replacement, or keep original and close. | U | Failed actions retain unfinished alternative; applied record remains; close leaves canonical text alone. Passed. | UI failure/retention fixtures. Browser/native Undo, article-switch and private-save failure workflows still need actual acceptance. |
+| A03: Reject saving text/closing, apply once, retain original/replacement, or keep original and close. | U/P | Failed actions retain unfinished alternative in fixtures; applied record remains. On Mac v2, author text applied in one native edit, Cmd+Z restored original prose, and the experiment retained both versions. | UI failure/retention fixtures and [v2 Mac observations](evidence/core-writing-2026-11-02/v2-mac-ui.md). Article switch, private-save failure and human comparison remain open. |
 
 ### R11 — Article save boundary
 
@@ -202,13 +202,13 @@ Agent review identified duplicate-occurrence transfer on insertion/deletion; che
 
 | Gate | State | Required procedure and evidence |
 | --- | --- | --- |
-| macOS native candidate | Partially exercised | In the isolated QA app and disposable library, normally typed prose passed Apply, Cmd+Z and Read → Write → Cmd+Z. An attached note, next step and checkpoint persisted through restart; ordinary checkpoint restoration preserved a saved copy of the newer version. A private prose/note/checkpoint session left the article file hash unchanged and disappeared after quit/reopen. Save rejection, cuts, complete import/export and exact canonical line-ending comparison remain open. The computer-use interface had one intermittent writing-desk accessibility failure. See [native UI observations](evidence/core-writing-2026-11-02/native-ui.md). |
+| macOS native candidate | Partially exercised | The initial QA app passed word Apply/Undo, view switching, note/checkpoint restart and private-session isolation. A v2.0 release-configuration QA app passed sentence/opening/paragraph Apply and Undo. Its first saved-cut deletion failed under the modal; the repaired build passed cut removal, restore insertion and author-alternative Apply, each with Cmd+Z. Save rejection, complete import/export, exact CRLF and full accessibility remain open. See [initial observations](evidence/core-writing-2026-11-02/native-ui.md) and [v2 Mac observations](evidence/core-writing-2026-11-02/v2-mac-ui.md). |
 | Windows native candidate | Not started | Same workflow on Windows, including filesystem errors and native edit behavior. No available Mac result substitutes for it. |
 | Actual portable browser | Partially exercised | Reopen, complete copy round trip, injected quota failure and 16-page browser print were observed in a candidate build. Real browser IME, full keyboard/screen-reader matrix and final-source repeat remain open. See [browser observations](evidence/core-writing-2026-11-02/portable-browser.md). |
 | Layout/accessibility | Not started for complete matrix | Narrow/wide layouts, light/dark, actual 200% zoom, keyboard-only operation, relevant screen-reader output and focus recovery. |
 | Long-article comparison | Not started for complete matrix | Representative articles with notes/cuts/checkpoints; compare typing and navigation with baseline on the same hardware. Engine timing is diagnostic only. |
 | Two independent human editors | Not started | Each reviews supported proposals and the curated challenge set; record introduced meaning/grammar/quotation damage, disagreements and failures. |
 | Five independent writers | Not started | Each drafts a real article, adds a note, saves a cut/checkpoint, reviews, exports, reopens and recovers. Include unconventional wording retained and optional observations left unresolved. Record actual observations and failures. |
-| Final integrated local checks | Locally verified | 237 Node tests, 17 locked Rust tests, Cargo check, portable/native bundles, emitted-bundle execution, whitespace/source diff. See current receipts in [evidence directory](evidence/core-writing-2026-11-02/). |
+| Final integrated local checks | Locally verified for current source | 239 Node tests after modal repair, 17 locked Rust tests before that JS-only repair, Cargo check, portable/native frontend bundles, emitted-bundle execution and whitespace/source diff. The corrected distributable DMG and Windows artifact still need final hashes and checks. See [evidence directory](evidence/core-writing-2026-11-02/). |
 
 Recruitment, messages and paid sessions have not been authorized or conducted. No gate is waived. Implementation complete requires all promised behavior and required local checks plus an explicit outstanding-platform/human list. Contract complete additionally requires all mandatory actual-interface and human evidence with no unresolved text loss, private-data leakage, misattachment, stale replacement or supported-case meaning/quotation corruption. Neither state authorizes merge, release, deployment or installation over the primary application. An initial QA launch briefly created a new `prefs.json` in the real article folder; it was moved to the disposable QA folder after hash and creation-time verification. No article file was modified according to the folder mtime check; details are in [native UI observations](evidence/core-writing-2026-11-02/native-ui.md).

@@ -1497,12 +1497,18 @@
   function editCanonical(from,to,replacement,baseBody) {
     if(composing || editor.value!==displayText(baseBody) || state.body!==baseBody) { copyNote.textContent="The passage changed or composition is active. Select and preview it again.";return false; }
     var previous=deskPosition(), revision=currentRev;
-    editor.focus();editor.setSelectionRange(displayOffset(from),displayOffset(to));
-    pendingCanonicalEdit={before:baseBody,after:baseBody.slice(0,from)+replacement+baseBody.slice(to)};
-    var success=false;try{success=document.execCommand(replacement ? "insertText":"delete",false,displayText(replacement));}catch(e){}
-    if(!success){pendingCanonicalEdit=null;editor.setSelectionRange(displayOffset(previous.from),displayOffset(previous.to));editor.scrollTop=previous.scroll;copyNote.textContent="An undoable edit was unavailable. The manuscript is unchanged.";return false;}
-    if(revision===currentRev) onTextInput();
-    pendingCanonicalEdit=null;deskSelection=deskPosition();return true;
+    // A modal dialog makes the textarea inert in native webviews. Close it only
+    // for the synchronous native edit, then reopen it for the result/status UI.
+    var dialog=$("editorialDialog"), suspended=!!(dialog && dialog.open);
+    if(suspended)dialog.close();
+    try {
+      editor.focus();editor.setSelectionRange(displayOffset(from),displayOffset(to));
+      pendingCanonicalEdit={before:baseBody,after:baseBody.slice(0,from)+replacement+baseBody.slice(to)};
+      var success=false;try{success=document.execCommand(replacement ? "insertText":"delete",false,displayText(replacement));}catch(e){}
+      if(!success){pendingCanonicalEdit=null;editor.setSelectionRange(displayOffset(previous.from),displayOffset(previous.to));editor.scrollTop=previous.scroll;copyNote.textContent="An undoable edit was unavailable. The manuscript is unchanged.";return false;}
+      if(revision===currentRev) onTextInput();
+      pendingCanonicalEdit=null;deskSelection=deskPosition();return true;
+    } finally {if(suspended)dialog.showModal();}
   }
   if($("saveWorkingCopy"))$("saveWorkingCopy").addEventListener("click",async function(){
     if(transitioning||closePending||composing)return;
