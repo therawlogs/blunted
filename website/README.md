@@ -1,6 +1,6 @@
 # blunted website
 
-Static marketing/download site. The publishable files are `public/index.html`, `public/icon.png` and the verified macOS DMG under `public/downloads/`. It does not bundle the editor, user data, Rust, Harper/WASM, or build desktop installers. The Mac installer is a prebuilt release artifact served directly by the website; the private GitHub repo is not a visitor download dependency.
+Static marketing/download site. The publishable files are `public/index.html`, `public/release-v2.html`, `public/icon.png` and the verified macOS DMG under `public/downloads/`. It does not bundle the editor, user data, Rust, Harper/WASM, or build desktop installers. The Mac installer is a prebuilt release artifact served directly by the website. The 228 MB offline Windows installer exceeds the Vercel Hobby static-file limit, so its primary direct-download URL uses the public `blunted-releases` Vercel Blob store. A public Google Drive mirror is linked on the release page with its extra warning click disclosed. Neither visitor download depends on access to the private GitHub repo.
 
 ## Vercel
 
@@ -32,4 +32,4 @@ The project Ignored Build Step is `git diff --quiet HEAD^ HEAD -- .`, executed i
 
 Desktop Mac/Windows builds remain separate GitHub Actions workflows triggered by version tags or manual dispatch; Vercel does not run Cargo, Tauri or the root npm build. Root JavaScript CI still runs normally.
 
-Current public download: macOS Apple Silicon v1.2.1 only. Windows and portable download buttons are not published. The DMG matches the recorded release SHA-256 `db30192afc7298508ca1ec4383848c40db80bf6ed598765996a1d753f46eef43`; `/downloads/*` is served as an attachment. No Blob storage is used.
+The v2.0 Mac button serves `blunted_2.0.0_aarch64.dmg` as an attachment. Its SHA-256 is `0b483c84cba53e8010e7f95714e45adf9b7b9494b2dbfabefd339139030695f1`. The Windows button serves `blunted_2.0.0_x64-setup.exe` from public Vercel Blob with `Content-Disposition: attachment`; an anonymous full download matched CI SHA-256 `83e19eddd46f47bef5d6547c24ba37b0aa0a857b8b3fbd873949a84f07a5d668`. The release-status page discloses pending native and human acceptance. Hobby Blob storage and transfer limits apply, so monitor usage if download volume grows.
