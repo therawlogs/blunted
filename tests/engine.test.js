@@ -142,7 +142,8 @@ test("graphemes: emoji counted as one", () => {
 // filler wins over wordiness on the same range (no duplicate notes)
 test("filler suppresses overlapping wordiness", () => {
   const r = analyze({ text: "It is important to note that the samples were collected." });
-  const hits = r.issues.filter((i) => i.exactText.toLowerCase() === "it is important to note that");
+  const hits = r.issues.filter((i) => ["filler", "wordiness"].includes(i.ruleId) && i.from === 0);
   assert.equal(hits.length, 1);
   assert.equal(hits[0].ruleId, "filler");
+  assert.equal(hits[0].fix.replacement, "The samples were collected.");
 });

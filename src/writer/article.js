@@ -1,3 +1,7 @@
+import { segmentSentences } from "../engine/segmenter.js";
+import { proseQuoteRanges, hasStructuralMarkup, structuralMarkupRanges } from "../engine/rules/sentences.js";
+import { edValidateArticle } from "./editorial.js";
+
 // Pure article tools. Source offsets are UTF-16, matching textarea selections.
 export function articleBlocks(text) {
   const blocks = [];
@@ -37,6 +41,8 @@ export function articleBlocks(text) {
 
 export function structureReport(text, paragraphWords = 120, hasTitle = false) {
   const blocks = articleBlocks(text);
+  const documentQuotes = proseQuoteRanges(text);
+  const documentMarkup = structuralMarkupRanges(text);
   const words = s => (s.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) || []).length;
   const headings = blocks.filter(b => b.type === 'heading');
   const sections = [{ title: 'Opening', from: 0, to: headings[0]?.from ?? text.length, words: 0 }];
@@ -65,7 +71,19 @@ export function structureReport(text, paragraphWords = 120, hasTitle = false) {
       }
       level = b.level;
     }
-    if (b.type === 'paragraph' && words(b.text) > paragraphWords) note(b, 'long-paragraph', `This paragraph has ${words(b.text)} words (profile threshold: ${paragraphWords}). Consider a break where the idea changes.`);
+    if (b.type === 'paragraph' && words(b.text) > paragraphWords) {
+      note(b, 'long-paragraph', `This paragraph has ${words(b.text)} words (profile threshold: ${paragraphWords}). Choose a sentence boundary if a break would help the idea develop, or keep the paragraph intact.`);
+      const original = text.slice(b.from, b.to), quote = proseQuoteRanges(original);
+      issues[issues.length - 1].breakOptions = [];
+      if (!hasStructuralMarkup(original) && !documentMarkup.some(range => b.from < range.to && b.to > range.from) && !quote.ambiguous && !documentQuotes.ambiguous) {
+        const boundaries = segmentSentences(original).sentences.slice(1)
+          .map(s => s.from).filter(at => /[.!?][ \t\r\n]+$/.test(original.slice(0, at)) && !quote.ranges.some(q => at > q.from && at < q.to) && !documentQuotes.ranges.some(q => b.from + at > q.from && b.from + at < q.to));
+        const newline = original.includes('\r\n') || (!original.includes('\n') && text.includes('\r\n')) ? '\r\n' : '\n';
+        issues[issues.length - 1].breakOptions = boundaries.map(at => ({
+          at, replacement: original.slice(0, at).replace(/[ \t\r\n]+$/, '') + newline + newline + original.slice(at),
+        }));
+      }
+    }
   }
   const first = blocks.find(b => b.type === 'paragraph');
   if (first) note(first, 'opening-prompt', 'Self-review prompt: does this opening tell your intended reader what the article will explore? This is a question, not a detected problem.', true);
@@ -97,10 +115,11 @@ export function dismissalKey(issue, text) {
 }
 
 export function validateLibraryBackup(value) {
-  if (!value || value.app !== 'blunted-library' || value.version !== 1 || !Array.isArray(value.articles)) throw new Error('Not a supported blunted library backup.');
+  if (!value || value.app !== 'blunted-library' || ![1, 2].includes(value.version) || !Array.isArray(value.articles)) throw new Error('Not a supported blunted library backup.');
   const ids = new Set();
   for (const a of value.articles) {
     if (!a || typeof a.id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(a.id) || ids.has(a.id) || typeof a.body !== 'string' || typeof a.title !== 'string' || typeof a.createdAt !== 'string' || typeof a.updatedAt !== 'string' || (a.trashedAt != null && typeof a.trashedAt !== 'string')) throw new Error('Backup contains an invalid or duplicate article. Nothing was imported.');
+    edValidateArticle(a);
     ids.add(a.id);
   }
   return value.articles;

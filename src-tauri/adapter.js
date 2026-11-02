@@ -60,6 +60,7 @@
     switch (id) {
       case "new": click("btnNew"); break;
       case "open": click("btnOpen"); break;
+      case "save": click("saveWorkingCopy"); break;
       case "save-as": click("btnDownload"); break;
       case "find": {
         // In-page find UI (same as Cmd/Ctrl+F). Falls back to editor focus

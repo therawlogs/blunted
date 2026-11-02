@@ -3,6 +3,23 @@
 All notable changes to blunted will be documented here. Format follows
 (loosely) Keep a Changelog.
 
+## [2.0.0] - 2026-11-02
+
+- Add private passage and article notes, a next-step note, explicit saved cuts,
+  named checkpoints, occurrence-specific Keep decisions, and positive Preserve
+  annotations.
+- Add three focused review passes and one writer-authored alternative experiment
+  per article, with stale-source protection and previewed, undoable Apply.
+- Repair supported sentence and opening alternatives and make paragraph breaks
+  writer-selected. Ambiguous wording remains advice without executable edits.
+- Add complete working-copy export/import and preserve editorial material through
+  article saves, backups, recovery, private sessions, and the portable edition.
+- Keep Write quiet and ordinary Read, Copy, Print, Markdown, and text outputs free
+  of private working material.
+
+Release limitations and still-pending independent acceptance are recorded in
+[the v2.0 release record](docs/v2.0-release.md).
+
 ## [1.2.1] - 2026-10-31
 
 - Add genuine native whole-interface zoom, including 200% and Actual Size reset.

@@ -1,0 +1,19 @@
+Title:           blunted — offline writing clarity
+Creator:         Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36
+Producer:        Skia/PDF m154
+CreationDate:    Mon Nov  2 00:44:29 2026 IST
+ModDate:         Mon Nov  2 00:44:29 2026 IST
+Custom Metadata: no
+Metadata Stream: no
+Tagged:          no
+UserProperties:  no
+Suspects:        no
+Form:            none
+JavaScript:      no
+Pages:           16
+Encrypted:       no
+Page size:       612 x 792 pts (letter)
+Page rot:        0
+File size:       84912 bytes
+Optimized:       no
+PDF version:     1.4

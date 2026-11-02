@@ -1,0 +1,15 @@
+{
+  "app": "/Users/praveen/Documents/Products/blunted/src-tauri/target/debug/bundle/macos/Blunted Core QA.app",
+  "identifier": "app.blunted.core-writing-qa-20261102",
+  "name": "Blunted Core QA",
+  "binarySha256": "d9f26ece3b312adba018ee72af8187badd8a6a2347ac45aef3a0a1bfac9521a8",
+  "configSha256": "cfb8df11468c92a20dde3aed8b30115e3f3e01161d3237eac86352c4537ab9d9",
+  "frontendSha256": "e14d080a01681990ea9dfa5cdb33d03d8304031bc44a7feaeb4a3eb07eaac504",
+  "manualSaveInFrontend": true,
+  "manualSaveAdapter": true,
+  "nativeSourceMtime": 1793559933.0423326,
+  "binaryMtime": 1793559967.0488398,
+  "launched": "partial native UI run on 2 November 2026; Apply/Undo and Read/Write observed with synthetic prose; see native-ui.md",
+  "installed": false,
+  "signature": "codesign --verify --deep --strict passed; ad-hoc, not notarized"
+}

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { articleBlocks, structureReport, correctionForIssue, dismissalKey, validateLibraryBackup } from '../src/writer/article.js';
 import { analyze } from '../src/engine/analyze.js';
+import { edEmpty } from '../src/writer/editorial.js';
 
 test('structure preserves Unicode offsets and ignores headings in code, quotes and front matter', () => {
   const text = '---\ntitle: Hidden\n---\n# Café 🐦\n\nA first paragraph.\n\n```md\n### Not a heading\n```\n\n> ## Also not a heading\n\n### Next\n\nSecond paragraph.';
@@ -38,7 +39,29 @@ test('backup validation rejects unsupported, malformed and duplicate articles be
   const a = {id:'article-one',title:'Title',body:'Hello 🐦',createdAt:'today',updatedAt:'today'};
   const backup = {app:'blunted-library',version:1,articles:[a]};
   assert.deepEqual(validateLibraryBackup(backup),[a]);
-  for(const invalid of [{...backup,version:2},{...backup,articles:[a,a]},{...backup,articles:[{...a,id:'../path'}]},{...backup,articles:[{...a,body:42}]}]) assert.throws(()=>validateLibraryBackup(invalid));
+  for(const invalid of [{...backup,version:3},{...backup,articles:[a,a]},{...backup,articles:[{...a,id:'../path'}]},{...backup,articles:[{...a,body:42}]}]) assert.throws(()=>validateLibraryBackup(invalid));
+});
+test('version-two library backup retains editorial material and validates every article before import', () => {
+  const editorial = edEmpty();
+  editorial.nextStep = 'PRIVATE next step 🐦';
+  editorial.notes.push({id:'note-one',createdAt:'today',updatedAt:'today',text:'PRIVATE note',anchor:null});
+  const article = {id:'article-one',title:'Title',body:'Body.\r\n',createdAt:'today',updatedAt:'today',editorial};
+  const backup = {app:'blunted-library',version:2,articles:[article]};
+  const serialized = JSON.stringify(backup);
+  assert.deepEqual(validateLibraryBackup(JSON.parse(serialized)),[article]);
+  assert.equal(JSON.stringify(backup),serialized);
+  for (const invalidArticle of [
+    {...article,editorial:{...editorial,version:99}},
+    {...article,editorial:{...editorial,notes:'PRIVATE malformed retained'}},
+    {...article,editorial:{...editorial,notes:[editorial.notes[0],editorial.notes[0]]}},
+    {...article,personalWords:'not an array'},
+  ]) {
+    const invalid={...backup,articles:[article,{...invalidArticle,id:'article-two'}]};
+    const before=JSON.stringify(invalid);
+    assert.throws(()=>validateLibraryBackup(invalid));
+    assert.equal(JSON.stringify(invalid),before);
+  }
+  assert.throws(()=>validateLibraryBackup({...backup,articles:[article,article]}));
 });
 test('representative 1k, 5k and 20k articles retain exact review offsets', t => {
   for(const count of [1000,5000,20000]) {

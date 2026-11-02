@@ -221,6 +221,11 @@ fn blunted_copy(app: AppHandle, text: String) -> Result<(), String> {
     app.clipboard().write_text(text).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn blunted_print(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.print().map_err(|e| e.to_string())
+}
+
 fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let file = Submenu::with_items(
         app,
@@ -229,7 +234,8 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         &[
             &MenuItem::with_id(app, "new", "New", true, Some("CmdOrCtrl+N"))?,
             &MenuItem::with_id(app, "open", "Open…", true, Some("CmdOrCtrl+O"))?,
-            &MenuItem::with_id(app, "save-as", "Save As…", true, Some("CmdOrCtrl+S"))?,
+            &MenuItem::with_id(app, "save", "Save Working Copy", true, Some("CmdOrCtrl+S"))?,
+            &MenuItem::with_id(app, "save-as", "Export Markdown…", true, Some("CmdOrCtrl+Shift+S"))?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::close_window(app, Some("Close"))?,
         ],
@@ -363,7 +369,8 @@ fn main() {
             blunted_clear,
             blunted_open_file,
             blunted_save_as,
-            blunted_copy
+            blunted_copy,
+            blunted_print
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

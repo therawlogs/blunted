@@ -10,6 +10,7 @@ import { ari, fleschKincaid, colemanLiau, smog, displayGrade, shouldSuppressGrad
 import { getMode, applyOverrides, sentenceMark } from "./config.js";
 import { ENGINE_VERSION, CONFIG_VERSION } from "./version.js";
 import { makeIssue, dedupeSort, findPhrases, inRanges } from "./rules/helpers.js";
+import { sentenceAlternatives, openingAlternative, proseQuoteRanges, structuralMarkupRanges } from "./rules/sentences.js";
 import { findPassive } from "./rules/passive.js";
 import { findAdverbs } from "./rules/adverbs.js";
 import { WORDINESS, HEDGES, FILLER_OPENINGS, SIMPLER, TODO_PATTERNS, findRepeated } from "./rules/wordlists.js";
@@ -25,6 +26,10 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
   const { excludedRanges, headingRanges, quoteRanges } = scanDocument(src);
   const tokens = tokenize(src, excludedRanges);
   const seg = segmentSentences(src, { forceFallback: segmenterFallback });
+  const structuralQuotes = proseQuoteRanges(src);
+  const structuralMarkup = structuralMarkupRanges(src);
+  const structurallyQuoted = (from, to) => structuralQuotes.ambiguous || structuralQuotes.ranges.some(q => from < q.to && to > q.from);
+  const structurallyMarked = (from, to) => structuralMarkup.some(range => from < range.to && to > range.from);
 
   // eligible prose words vs total
   const eligibleTokens = tokens.filter((t) => t.eligible);
@@ -186,9 +191,14 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
     // filler openings (ranges precomputed above; emit the winning note here)
     if (modeCfg.rules.filler) {
       for (const r of fillerRanges) {
+        const sentence = sentences.find(s => s.from === r.from);
+        const replacement = sentence && !structurallyQuoted(sentence.from, sentence.to) && !structurallyMarked(sentence.from, sentence.to) && !inRanges(excludedRanges, sentence.from, sentence.to)
+          ? openingAlternative(src.slice(sentence.from, sentence.to), r.to - sentence.from, [...(ignoredTerms || []), ...(personalWords || [])]) : null;
+        const removable = replacement !== null;
         issues.push(makeIssue({
-          ruleId: "filler", category: "wordiness", from: r.from, to: r.to, text: src,
-          explanation: "Filler opening — consider cutting.",
+          ruleId: "filler", category: "wordiness", from: r.from, to: removable ? sentence.to : r.to, text: src,
+          explanation: "Filler opening — consider starting directly with the point. Keep it if the emphasis matters.",
+          fix: removable ? { replacement, kind: "opening", confidence: "heuristic" } : null,
         }));
       }
     }
@@ -247,11 +257,18 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
   for (const s of sentences) {
     if (!s.mark || s.excluded) continue;
     if (modeCfg.excludeQuotes && s.inQuote) continue;
+    const ruleId = s.mark === "red" ? "sentence-long-red" : "sentence-long-yellow";
+    if (!allow(ruleId, s.from, s.to)) continue;
+    const alternatives = structurallyQuoted(s.from, s.to) || structurallyMarked(s.from, s.to) ? [] : sentenceAlternatives(src.slice(s.from, s.to));
     issues.push(makeIssue({
       ruleId: s.mark === "red" ? "sentence-long-red" : "sentence-long-yellow",
       category: "sentence", severity: "review", confidence: "deterministic",
       from: s.from, to: s.to, text: src,
-      explanation: s.mark === "red" ? "Long sentence — consider splitting." : "Lengthy sentence — review for clarity.",
+      explanation: alternatives.length
+        ? "This proposal replaces one clause boundary with a full stop and retains the connecting words. Compare the meaning and rhythm in context before applying."
+        : "Lengthy sentence — look for a complete thought to split off. Keep conditions, qualifications and cause-and-effect relationships together.",
+      alternatives,
+      fix: alternatives.length ? { replacement: alternatives[0], replacements: alternatives, kind: "structural", confidence: "heuristic" } : null,
     }));
   }
 

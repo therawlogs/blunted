@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="blunted v2.0 release notes, download checks, and outstanding acceptance tests.">
+<title>blunted v2.0 — Release notes</title>
+<style>
+:root{color-scheme:light;--ink:#22252a;--muted:#686d73;--blue:#416391}*{box-sizing:border-box}body{margin:0;background:#fff;color:var(--ink);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}header,main{width:min(760px,calc(100% - 48px));margin:auto}header{padding:24px 0}header a{color:var(--ink);text-decoration:none;font-size:20px;font-weight:600}header img{width:27px;height:27px;vertical-align:-6px;margin-right:8px;border-radius:7px}main{padding:28px 0 72px}h1{font:500 clamp(36px,6vw,52px)/1.15 Georgia,serif;margin:0 0 16px}h2{font-size:20px;margin:32px 0 8px}p,li{max-width:68ch}ul{padding-left:24px}a{color:var(--blue);text-underline-offset:3px}a:focus-visible{outline:3px solid var(--blue);outline-offset:4px}.muted{color:var(--muted)}.downloads{display:flex;flex-wrap:wrap;gap:12px;margin:26px 0}.downloads a{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:11px 20px;border-radius:26px;background:var(--ink);color:#fff;text-decoration:none;font-weight:600}.downloads a:hover{background:var(--blue)}code{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<header><a href="/"><img src="/icon.png" alt="">blunted</a></header>
+<main>
+<h1>blunted v2.0</h1>
+<p class="muted">Released 2 November 2026 · Offline writing for macOS and Windows</p>
+<p>Write quietly, then review optional suggestions. This version adds conservative sentence alternatives, writer-chosen paragraph breaks, private notes, saved cuts, named checkpoints, Keep and Preserve decisions, three review passes, and one writer-authored alternative experiment per article. A complete working-copy export includes the article and its private editorial material.</p>
+<div class="downloads"><a href="/downloads/blunted_2.0.0_aarch64.dmg" download>Download for macOS</a><a href="https://k8hf6fdfw3edbval.public.blob.vercel-storage.com/blunted_2.0.0_x64-setup.exe">Download for Windows</a></div>
+<p class="muted">Windows <a href="https://drive.google.com/file/d/1GUGB74zUEqkl5IObevm398wMUMOla8XB/view?usp=sharing">Google Drive mirror</a>: Google shows an extra warning and asks for a confirmation click before downloading this large executable.</p>
+<h2>Verify the installer</h2>
+<p>SHA-256 macOS DMG: <code>0b483c84cba53e8010e7f95714e45adf9b7b9494b2dbfabefd339139030695f1</code><br>SHA-256 Windows EXE: <code>83e19eddd46f47bef5d6547c24ba37b0aa0a857b8b3fbd873949a84f07a5d668</code></p>
+<h2>Before upgrading</h2>
+<p>Export a complete working copy of valuable articles. Older versions do not support these editorial workflows, and safe downgrade behavior is not claimed. Ordinary Markdown, text, Copy, Read, and Print are intended to contain only the manuscript; the complete working copy also contains private notes, cuts, checkpoints, and alternatives.</p>
+<h2>Checks still pending</h2>
+<ul>
+<li>The owner’s Windows native installation and editing check.</li>
+<li>Mac native Print preview, save-failure and private-session races, real IME, full keyboard and screen-reader checks, and long-article performance comparison.</li>
+<li>Two independent editorial reviews and five independent writer sessions.</li>
+</ul>
+<p>The Mac app is ad-hoc signed and not notarized. The Windows installer is unsigned. These pending checks are disclosed under the owner’s explicit release exception; they are not recorded as passes.</p>
+<p>Suggestions are optional. They do not verify facts or guarantee that a rewrite preserves every nuance.</p>
+</main>
+</body>
+</html>
