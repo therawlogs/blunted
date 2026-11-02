@@ -1,6 +1,6 @@
 # v2.0 Windows owner acceptance
 
-This is a check sheet for the owner’s Windows native test. It is not a passing receipt. Open the [v2.0.0 Windows installer on Google Drive](https://drive.google.com/uc?export=download&id=1GUGB74zUEqkl5IObevm398wMUMOla8XB), then choose “Download anyway” on Google's warning page. Verify SHA-256 `83e19eddd46f47bef5d6547c24ba37b0aa0a857b8b3fbd873949a84f07a5d668`. Test against a disposable library and synthetic prose; keep the existing writing library untouched. Record the Windows version, app version, and whether Windows displayed an unsigned-app warning.
+This is a check sheet for the owner’s Windows native test. It is not a passing receipt. Download the [v2.0.0 Windows installer from Vercel Blob](https://kizru3cgx6vezp32.public.blob.vercel-storage.com/blunted_2.0.0_x64-setup.exe). Verify SHA-256 `83e19eddd46f47bef5d6547c24ba37b0aa0a857b8b3fbd873949a84f07a5d668`. Test against a disposable library and synthetic prose; keep the existing writing library untouched. Record the Windows version, app version, and whether Windows displayed an unsigned-app warning.
 
 | Scenario | Expected behavior | Observed / evidence |
 | --- | --- | --- |

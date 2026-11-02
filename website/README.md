@@ -1,6 +1,6 @@
 # blunted website
 
-Static marketing/download site. The publishable files are `public/index.html`, `public/release-v2.html`, `public/icon.png` and the verified macOS DMG under `public/downloads/`. It does not bundle the editor, user data, Rust, Harper/WASM, or build desktop installers. The Mac installer is a prebuilt release artifact served directly by the website. The 228 MB offline Windows installer exceeds the Vercel Hobby static-file limit; its button opens the public Google Drive download warning page chosen by the owner. Visitors must confirm Google's warning before the EXE downloads. Neither visitor download depends on access to the private GitHub repo.
+Static marketing/download site. The publishable files are `public/index.html`, `public/release-v2.html`, `public/icon.png` and the verified macOS DMG under `public/downloads/`. It does not bundle the editor, user data, Rust, Harper/WASM, or build desktop installers. The Mac installer is a prebuilt release artifact served directly by the website. The 228 MB offline Windows installer exceeds the Vercel Hobby static-file limit, so its button links to the public `blunted-releases` Vercel Blob store. The Blob URL returns an attachment directly. Neither visitor download depends on access to the private GitHub repo.
 
 ## Vercel
 
@@ -32,4 +32,4 @@ The project Ignored Build Step is `git diff --quiet HEAD^ HEAD -- .`, executed i
 
 Desktop Mac/Windows builds remain separate GitHub Actions workflows triggered by version tags or manual dispatch; Vercel does not run Cargo, Tauri or the root npm build. Root JavaScript CI still runs normally.
 
-The v2.0 Mac button serves `blunted_2.0.0_aarch64.dmg` as an attachment. Its SHA-256 is `0b483c84cba53e8010e7f95714e45adf9b7b9494b2dbfabefd339139030695f1`. Google Drive metadata for `blunted_2.0.0_x64-setup.exe` reported the expected 228,571,764-byte size and public reader access; an unauthenticated request reached its warning page. The EXE's CI SHA-256 is `83e19eddd46f47bef5d6547c24ba37b0aa0a857b8b3fbd873949a84f07a5d668`. The release-status page discloses pending native and human acceptance.
+The v2.0 Mac button serves `blunted_2.0.0_aarch64.dmg` as an attachment. Its SHA-256 is `0b483c84cba53e8010e7f95714e45adf9b7b9494b2dbfabefd339139030695f1`. The Windows Blob URL serves `blunted_2.0.0_x64-setup.exe` as an attachment with 228,571,764 bytes. A complete anonymous download matched the EXE's CI SHA-256, `83e19eddd46f47bef5d6547c24ba37b0aa0a857b8b3fbd873949a84f07a5d668`. The release-status page discloses pending native and human acceptance.
