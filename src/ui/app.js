@@ -1418,7 +1418,16 @@
     } finally { region.setAttribute("aria-busy", "false"); clearing = false; transitioning = false; setWorkspaceBusy(false); }
   });
 
-  $("btnPrint").addEventListener("click", function () { window.print(); });
+  $("btnPrint").addEventListener("click", function () {
+    if (tauri() && /Mac/.test(navigator.platform)) {
+      renderReading($("printDoc"));
+      tauri().invoke("blunted_print").catch(function (e) {
+        copyNote.textContent = "Print could not open: " + String(e);
+      });
+    } else {
+      window.print();
+    }
+  });
   window.addEventListener("beforeprint", function () {
     renderReading($("printDoc"));
   });
