@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import * as writer from '../src/writer/article.js';
+import * as editorial from '../src/writer/editorial.js';
+import * as textState from '../src/writer/text-state.js';
 import {analyze} from '../src/engine/analyze.js';
 import {MODES} from '../src/engine/config.js';
 
@@ -31,7 +33,7 @@ async function harness({docs=[article('one'),article('two')],fail=false, deferre
   const document={readyState:'loading',addEventListener(type,cb){(listeners[type]||=[]).push(cb);},getElementById(id){if(!nodes.has(id)){const n=this.createElement(id==='editor'?'textarea':'div');n.id=id;if(['workspaceDialog','preferencesDialog','metricsDialog','reviewOptionsDialog','leaveDialog','findingsView'].includes(id))n.hidden=true;nodes.set(id,n);}return nodes.get(id);},createElement(tag){const n=new Node(tag);n.document=this;return n;},createTextNode(t){const n=this.createElement('#text');n.textContent=t;return n;},createDocumentFragment(){return this.createElement('fragment');},querySelector(){return null;},querySelectorAll(){return [];},execCommand(){return false;}};
   document.body=document.createElement('body'); document.documentElement=document.createElement('html'); document.activeElement=document.body;
   const bridge={library:true,loadDoc:async()=>{if(loadError)throw Error('load failed');return {articles:structuredClone(docs),prefs:structuredClone(savedPrefs)};},saveDoc:async payload=>{if(fail)throw Error('disk full');if(deferred)await new Promise(r=>hold=r);saved.push(structuredClone(payload.doc));},savePrefs:async value=>{prefsSaved.push(structuredClone(value));},saveFile:async(name,content)=>{files.push({name,content});return true;},clearAll:async()=>{}};
-  const window={BluntedEngine:{analyze,MODES,...writer},__BLUNTED_TAURI__:portable?null:bridge,addEventListener(type,cb){(listeners['window:'+type]||=[]).push(cb);},confirm(){return true;},prompt(){return 'Renamed';}};
+  const window={BluntedEngine:{analyze,MODES,...writer,...editorial,...textState},__BLUNTED_TAURI__:portable?null:bridge,addEventListener(type,cb){(listeners['window:'+type]||=[]).push(cb);},confirm(){return true;},prompt(){return 'Renamed';}};
   const workers=[];
   class WorkerStub { constructor(){this.requests=[];workers.push(this);} postMessage(request){this.requests.push(structuredClone(request));} }
   class BlobStub {}
@@ -74,14 +76,14 @@ test('Write/Review/Read preserve textarea contents, caret and scroll without rep
 });
 test('reviewers expose passage actions, dismissals persist until the passage changes',async()=>{
  const h=await harness();await h.input('editor','# Article\n\nIt is important to note that this article explains a method.\n\n### Gap\n\nLast paragraph.');await h.timers(150);await h.click('viewReview');
- const dismiss=buttons(h.get('issues')).find(b=>b.textContent==='Dismiss');assert.ok(dismiss);await dismiss.fire('click');await h.timers(800);assert.equal(h.saved.at(-1).dismissedNotes.length,1);
+ const dismiss=buttons(h.get('issues')).find(b=>b.textContent==='Keep this');assert.ok(dismiss);await dismiss.fire('click');await h.timers(800);assert.equal(h.saved.at(-1).editorial.keeps.length,1);
  h.get('reviewerSel').value='structure';await h.get('reviewerSel').fire('change');assert.match(h.get('issues').textContent,/Heading level 3/);assert.doesNotMatch(h.get('issues').textContent,/Self-review prompt/);h.get('findingGroup').value='prompts';await h.get('findingGroup').fire('change');assert.match(h.get('issues').textContent,/Self-review prompt/);
- await h.input('editor',h.get('editor').value.replace('explains','describes'));await h.timers(150);await h.timers(800);assert.equal(h.saved.at(-1).dismissedNotes.length,0);
+ await h.input('editor',h.get('editor').value.replace('explains','describes'));await h.timers(150);await h.timers(800);assert.equal(h.saved.at(-1).editorial.keeps.filter(k=>!k.anchor.detached).length,0);
 });
 test('whole-library restore offers copies or skips without overwriting existing IDs',async()=>{
  const h=await harness();const incoming=article('one','Imported distinct content.');
  h.get('libraryPick').files=[{content:JSON.stringify({app:'blunted-library',version:1,articles:[incoming]})}];await h.get('libraryPick').fire('change');h.get('restoreConflict').value='copy';await h.click('restoreConfirm');
- const copy=h.saved.find(a=>a.body===incoming.body);assert.ok(copy);assert.notEqual(copy.id,'one');assert.match(copy.title,/imported copy/);
+ const copy=h.saved.find(a=>a.body===incoming.body);assert.ok(copy);assert.notEqual(copy.id,'one');assert.equal(copy.title,incoming.title);
  await h.click('libraryBackup');const backup=JSON.parse(h.files.at(-1).content);assert.equal(backup.articles.length,3);assert.equal(backup.articles.find(a=>a.id==='one').body,'A saved article.');
  h.get('libraryPick').files=[{content:JSON.stringify({app:'blunted-library',version:1,articles:[incoming]})}];await h.get('libraryPick').fire('change');h.get('restoreConflict').value='skip';const n=h.saved.length;await h.click('restoreConfirm');assert.equal(h.saved.length,n);
 });
@@ -136,9 +138,9 @@ test('review selection survives an unrelated edit and prompts are separate from 
 });
 test('dismissed notes can be inspected and individually restored without resetting other decisions',async()=>{
  const h=await harness();await h.input('editor','We utilize this method.');await h.timers(150);await h.click('viewReview');
- await buttons(h.get('issues')).find(b=>b.textContent==='Dismiss').fire('click');assert.match(h.get('issues').textContent,/No remaining findings/);
+ await buttons(h.get('issues')).find(b=>b.textContent==='Keep this').fire('click');assert.match(h.get('issues').textContent,/No remaining findings/);
  h.get('findingGroup').value='dismissed';await h.get('findingGroup').fire('change');assert.match(h.get('issues').textContent,/utilize/);
- await buttons(h.get('issues')).find(b=>b.textContent==='Restore note').fire('click');h.get('findingGroup').value='remaining';await h.get('findingGroup').fire('change');assert.match(h.get('issues').textContent,/utilize/);
+ await buttons(h.get('issues')).find(b=>b.textContent==='Review again').fire('click');h.get('findingGroup').value='remaining';await h.get('findingGroup').fire('change');assert.match(h.get('issues').textContent,/utilize/);
 });
 test('last opened article and its position restore independently from modification dates',async()=>{
  const prefs={workspace:{activeId:'two',positions:{two:{start:2,end:5,scroll:40,reviewer:'structure'}}}};
@@ -153,12 +155,12 @@ test('private writing can be discarded explicitly to switch without enabling sav
 
 test('dismissing one repeated passage does not dismiss the other identical passage',async()=>{
  const h=await harness();await h.input('editor','We utilize this method.\n\nWe utilize this method.');await h.timers(150);await h.click('viewReview');assert.equal(h.get('issueCount').textContent,'(2)');
- await buttons(h.get('issues')).find(b=>b.textContent==='Dismiss').fire('click');assert.equal(h.get('issueCount').textContent,'(1)');assert.match(h.get('issues').textContent,/utilize/);
+ await buttons(h.get('issues')).find(b=>b.textContent==='Keep this').fire('click');assert.equal(h.get('issueCount').textContent,'(1)');assert.match(h.get('issues').textContent,/utilize/);
 });
-test('old dismissal keys survive and can be restored individually',async()=>{
+test('ambiguous old dismissal keys remain detached and never suppress identical occurrences',async()=>{
  const body='We utilize this method.\n\nWe utilize this method.';const issue=analyze({text:body}).issues.find(i=>i.category==='simpler');
- const old=article('one',body);old.dismissedNotes=['clarity:'+writer.dismissalKey(issue,body)];const h=await harness({docs:[old]});await h.click('viewReview');assert.equal(h.get('issueCount').textContent,'(0)');
- h.get('findingGroup').value='dismissed';await h.get('findingGroup').fire('change');await buttons(h.get('issues')).find(b=>b.textContent==='Restore note').fire('click');assert.equal(h.get('issueCount').textContent,'(1)');assert.match(h.get('issues').textContent,/utilize/);
+ const old=article('one',body);old.dismissedNotes=['clarity:'+writer.dismissalKey(issue,body)];const h=await harness({docs:[old]});await h.click('viewReview');assert.equal(h.get('issueCount').textContent,'(2)');
+ await h.timers(800);assert.equal(h.saved.at(-1).editorial.keeps[0].anchor.detached,true);assert.ok(h.saved.at(-1).editorial.keeps[0].legacyKey);
 });
 
 test('opening Read persists its view separately from article changes',async()=>{

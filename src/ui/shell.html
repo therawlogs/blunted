@@ -22,7 +22,9 @@
       </div>
       <details id="moreMenu" class="more-menu"><summary>More</summary>
         <div class="menu-content" role="group" aria-label="Article tools">
+          <button type="button" id="saveWorkingCopy">Save working copy · ⌘/Ctrl S</button>
           <button type="button" id="openOutline">Outline</button>
+          <button type="button" id="openEditorial" aria-haspopup="dialog">Writing desk</button>
           <details><summary>Format</summary><div class="menu-section">
             <button id="formatBold" type="button">Bold · ⌘/Ctrl B</button><button id="formatItalic" type="button">Italic · ⌘/Ctrl I</button>
             <button id="formatHeading" type="button">Heading</button><button id="formatList" type="button">List</button>
@@ -30,9 +32,11 @@
           <details id="dlMenu"><summary>Export</summary><div class="menu-section">
             <label class="check"><input id="optHeader" type="checkbox" checked> Include headline</label>
             <button id="btnDownload" type="button">Markdown (.md)</button><button id="btnDownloadTxt" type="button">Plain text (.txt)</button>
+            <button id="exportWorkingCopy" type="button">Full working copy (.json)…</button><p class="muted">Includes private notes, saved cuts, checkpoints and alternatives.</p>
           </div></details>
           <button id="btnCopy" type="button">Copy article</button><button id="btnPrint" type="button">Print</button>
           <div class="menu-divider"></div><button id="btnNew" type="button">New article</button><button id="btnOpen" type="button">Import article…</button>
+          <button id="importWorkingCopy" type="button">Import working copy…</button>
           <button id="openPreferences" type="button">Settings</button><button id="btnSample" type="button">Try a sample</button>
         </div>
       </details>
@@ -40,7 +44,7 @@
   </header>
   <section id="libraryRecovery" class="library-recovery" aria-label="Library recovery" hidden>
     <p id="libraryRecoveryMessage" role="status" aria-live="polite"></p>
-    <div class="recovery-actions"><button id="exportUnavailableArticle" type="button">Export article</button><button id="retryLibrary" type="button">Retry library</button></div>
+    <div class="recovery-actions"><button id="exportUnavailableArticle" type="button">Export complete working copy</button><button id="retryLibrary" type="button">Retry library</button></div>
   </section>
   <main class="article-column" aria-label="Article">
     <div class="findbar" id="findBar" hidden>
@@ -58,12 +62,13 @@
   <p id="copyNote" class="notice" role="status" aria-live="polite"></p>
 </div>
 <aside id="reviewInspector" class="inspector" aria-label="Editorial review" hidden>
-  <div class="inspector-head"><label class="sr-only" for="reviewerSel">Reviewer</label><select id="reviewerSel" aria-label="Reviewer"><option value="clarity">Clarity</option><option value="structure">Structure</option></select><button type="button" id="reviewOptions" aria-haspopup="dialog">Options</button></div>
+  <div class="inspector-head"><label class="sr-only" for="reviewerSel">Reviewer</label><select id="reviewerSel" aria-label="Reviewer"><option value="clarity">Clarity</option><option value="proofread">Proofread</option><option value="structure">Structure</option></select><button type="button" id="reviewOptions" aria-haspopup="dialog">Options</button></div>
   <div class="review-nav"><button id="prevIssue" type="button" aria-label="Previous note (Shift+F2)">←</button><span id="issuePosition" role="status"></span><button id="nextIssue" type="button" aria-label="Next note (F2)">→</button><button id="allNotes" type="button">All notes <span id="issueCount"></span></button></div>
+  <p id="passCoverage" class="muted pass-coverage"></p>
   <p id="proofreadingStatus" class="muted proofreading-status" role="status" aria-live="polite"></p>
   <div id="issues" class="active-note" aria-label="Current editorial note" aria-live="polite" tabindex="-1"></div>
   <div id="findingsView" hidden>
-    <div class="findings-controls"><label class="sr-only" for="findingGroup">Notes to show</label><select id="findingGroup"><option value="remaining">Remaining findings</option><option value="prompts">Self-review prompts</option><option value="dismissed">Dismissed notes</option></select><button id="closeFindings" type="button">Back to note</button></div>
+    <div class="findings-controls"><label class="sr-only" for="findingGroup">Notes to show</label><select id="findingGroup"><option value="remaining">Remaining findings</option><option value="prompts">Self-review prompts</option><option value="dismissed">Kept findings</option></select><button id="closeFindings" type="button">Back to note</button></div>
     <ol id="findingsList" aria-label="Editorial findings"></ol><button id="loadMoreNotes" type="button" hidden>Show more notes</button>
   </div>
 </aside>
@@ -88,6 +93,69 @@
   </section>
   <p id="portableLibrary" class="muted">The portable edition keeps one draft. Use More to import or export an article.</p>
   <section id="outlinePanel" hidden><nav id="articleOutline" aria-label="Article headings" aria-live="polite" tabindex="-1"></nav></section>
+</dialog>
+<dialog id="editorialDialog" aria-labelledby="editorialHeading" aria-describedby="deskPrivacy" hidden>
+  <div class="panel-head"><h2 id="editorialHeading">Writing desk</h2><button type="button" id="deskClose">Close</button></div>
+  <p id="deskArticleTitle" class="desk-article-title"></p>
+  <p id="deskPrivacy" class="muted">Private working material for this article. Notes, cuts, checkpoints and alternatives stay out of article exports and Print.</p>
+  <p id="deskStorageStatus" class="muted"></p>
+  <div class="desk-tabs" role="group" aria-label="Writing desk sections">
+    <button id="deskTab-notes" type="button" aria-pressed="true" aria-controls="deskPanel-notes">Notes</button>
+    <button id="deskTab-cuts" type="button" aria-pressed="false" aria-controls="deskPanel-cuts">Saved cuts</button>
+    <button id="deskTab-checkpoints" type="button" aria-pressed="false" aria-controls="deskPanel-checkpoints">Checkpoints</button>
+    <button id="deskTab-alternative" type="button" aria-pressed="false" aria-controls="deskPanel-alternative">Alternative</button>
+  </div>
+  <p id="deskSelection" class="desk-selection"></p>
+  <section id="deskPanel-notes" aria-labelledby="deskTab-notes">
+    <label class="desk-field" for="deskNextStep">Next time, start here<textarea id="deskNextStep" rows="2" placeholder="e.g. Explain why this result surprised me."></textarea></label>
+    <button id="deskNextStepSave" type="button" class="settings-secondary">Save next step</button>
+    <div class="desk-section">
+      <h3>Private notes</h3>
+      <label class="desk-field" for="deskNoteText">Note<textarea id="deskNoteText" rows="3"></textarea></label>
+      <label class="check"><input type="checkbox" id="deskNotePassage"> Attach to selected passage</label>
+      <div class="desk-actions"><button id="deskNoteSave" type="button" class="settings-secondary">Save note</button><button id="deskNoteCancel" type="button" hidden>Cancel editing</button></div>
+      <ul id="deskNotes" class="desk-list" aria-label="Private notes"></ul>
+    </div>
+    <div class="desk-section">
+      <h3>Preserve this</h3><p class="muted">Remember what matters in a selected passage. An annotation does not lock the text or disable checks.</p>
+      <label class="desk-field" for="deskPreserveReason">Reason (optional)<textarea id="deskPreserveReason" rows="2" placeholder="e.g. Keep the uncertainty in this claim."></textarea></label>
+      <div class="desk-actions"><button id="deskPreserveSave" type="button" class="settings-secondary">Preserve selected passage</button><button id="deskPreserveCancel" type="button" hidden>Cancel editing</button></div>
+      <ul id="deskPreserves" class="desk-list" aria-label="Preserve annotations"></ul>
+    </div>
+    <details class="desk-section"><summary>Keep decisions</summary><p class="muted">These are choices to retain particular findings, not certifications of correctness.</p><ul id="deskKeeps" class="desk-list" aria-label="Kept findings"></ul></details>
+  </section>
+  <section id="deskPanel-cuts" aria-labelledby="deskTab-cuts" hidden>
+    <h3>Saved cuts</h3><p class="muted">Save selected prose here before removing it from the manuscript. Ordinary deletion does not add a cut.</p>
+    <button id="deskCutSave" type="button" class="settings-secondary">Save this cut</button>
+    <label class="desk-field" for="deskCutSearch">Search saved cuts<input id="deskCutSearch" type="search" placeholder="Find wording or a source title"></label>
+    <div id="deskCutPreview" class="desk-insertion-preview" hidden>
+      <h4>Insertion preview</h4><p class="muted">Inserts at the cursor position captured when you opened the desk. The saved cut stays in the drawer.</p>
+      <p class="desk-caption">Before</p><pre id="deskCutBefore" class="desk-excerpt" tabindex="0"></pre>
+      <p class="desk-caption">After</p><pre id="deskCutAfter" class="desk-excerpt" tabindex="0"></pre>
+      <button id="deskCutApply" type="button" class="settings-secondary">Insert saved cut</button>
+    </div>
+    <ul id="deskCuts" class="desk-list" aria-label="Saved cuts"></ul>
+  </section>
+  <section id="deskPanel-checkpoints" aria-labelledby="deskTab-checkpoints" hidden>
+    <h3>Named checkpoints</h3><p id="deskCheckpointHelp" class="muted"></p>
+    <label class="desk-field" for="deskCheckpointName">Checkpoint name<input id="deskCheckpointName" type="text" placeholder="e.g. Before revising the opening"></label>
+    <button id="deskCheckpointSave" type="button" class="settings-secondary">Create checkpoint</button>
+    <ul id="deskCheckpoints" class="desk-list" aria-label="Named checkpoints"></ul>
+  </section>
+  <section id="deskPanel-alternative" aria-labelledby="deskTab-alternative" hidden>
+    <h3>Try another version</h3>
+    <div id="deskAlternativeEmpty"><p class="muted">Select a passage in the manuscript, then write one alternative alongside the original.</p><button id="deskAlternativeStart" type="button" class="settings-secondary">Start with selection</button></div>
+    <div id="deskAlternativeActive" hidden>
+      <p id="deskAlternativeState" class="desk-alternative-state"></p>
+      <p class="desk-caption">Original</p><pre id="deskAlternativeOriginal" class="desk-excerpt" tabindex="0"></pre>
+      <label class="desk-field" for="deskAlternativeText">Your alternative<textarea id="deskAlternativeText" rows="7"></textarea></label>
+      <div class="desk-actions"><button id="deskAlternativeSave" type="button" class="settings-secondary">Save alternative</button><button id="deskAlternativeApply" type="button" class="settings-secondary">Apply alternative</button><button id="deskAlternativeRetarget" type="button">Retarget to selection</button><button id="deskAlternativeClose" type="button">Keep original and close</button></div>
+      <p class="desk-caption">Original paragraph context</p><pre id="deskAlternativeParagraph" class="desk-excerpt" tabindex="0"></pre>
+      <p class="desk-caption">Paragraph with saved alternative</p><pre id="deskAlternativePreview" class="desk-excerpt" tabindex="0"></pre>
+      <details class="desk-section"><summary>Read adjacent and full manuscript context</summary><pre id="deskAlternativeContext" class="desk-excerpt" tabindex="0"></pre></details>
+    </div>
+  </section>
+  <p id="editorialStatus" class="desk-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
 </dialog>
 <dialog id="preferencesDialog" aria-labelledby="preferencesHeading" aria-describedby="preferencesIntro" hidden>
   <div class="panel-head"><h2 id="preferencesHeading">Settings</h2><button type="button" data-close="preferencesDialog">Close</button></div>
@@ -160,9 +228,11 @@
 <label class="prow">Category<select id="categoryFilter"><option value="all">All categories</option><option value="spelling">Spelling</option><option value="grammar">Grammar</option><option value="passive">Passive voice</option><option value="adverb">Adverbs</option><option value="wordiness">Wordiness</option><option value="simpler">Word choice</option><option value="repeated">Repeated words</option><option value="hedge">Hedges</option><option value="todo">Placeholders</option><option value="structure">Structure</option></select></label><button id="openReviewMetrics" type="button">Readability details…</button><button id="openRules" type="button">Writing profile and rules…</button><button id="resetDismissals" type="button">Reset all dismissal decisions…</button><h3>Section lengths</h3><div id="sectionLengths"></div><p class="muted">Self-review prompts ask questions. They do not judge your argument.</p></dialog>
 <dialog id="leaveDialog" aria-labelledby="leaveHeading" hidden><h2 id="leaveHeading">Keep this writing?</h2><p id="leaveMessage">The latest changes have not been saved.</p><div class="leave-actions"><button id="leaveKeep" type="button">Keep working</button><button id="leaveSave" type="button">Save to library</button><button id="leaveDiscard" type="button">Discard unsaved changes</button></div></dialog>
 <div id="srStatus" class="sr-only" role="status" aria-live="polite"></div>
+<input id="workingCopyPick" type="file" accept=".json,application/json" hidden>
 <input id="filePick" type="file" accept=".txt,.md,.markdown,text/plain" hidden><div id="printDoc" aria-hidden="true"></div>
 <!--BLUNTED:ENGINE-->
 <!--BLUNTED:WORKER-->
 <!--BLUNTED:PROOFREADER-->
+<!--BLUNTED:EDITORIAL-->
 <!--BLUNTED:APP-->
 </body></html>

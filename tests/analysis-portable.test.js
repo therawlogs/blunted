@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import * as writer from '../src/writer/article.js';
+import * as editorial from '../src/writer/editorial.js';
+import * as textState from '../src/writer/text-state.js';
 import {analyze} from '../src/engine/analyze.js';
 import {MODES} from '../src/engine/config.js';
 
@@ -36,7 +38,7 @@ async function harness({docs=[article('one'),article('two')],fail=false, deferre
   }};
   document.body=document.createElement('body'); document.documentElement=document.createElement('html'); document.activeElement=document.body;
   const bridge={library:true,loadDoc:async()=>{if(loadError)throw Error('load failed');return {articles:structuredClone(docs),prefs:structuredClone(savedPrefs)};},saveDoc:async payload=>{if(fail)throw Error('disk full');if(deferred)await new Promise(r=>hold=r);saved.push(structuredClone(payload.doc));},savePrefs:async value=>{prefsSaved.push(structuredClone(value));},saveFile:async(name,content)=>{files.push({name,content});return true;},clearAll:async()=>{}};
-  const window={BluntedEngine:{analyze,MODES,...writer,...engine},__BLUNTED_TAURI__:portable?null:bridge,addEventListener(type,cb){(listeners['window:'+type]||=[]).push(cb);},confirm(){return true;},prompt(){return 'Renamed';}};
+  const window={BluntedEngine:{analyze,MODES,...writer,...editorial,...textState,...engine},__BLUNTED_TAURI__:portable?null:bridge,addEventListener(type,cb){(listeners['window:'+type]||=[]).push(cb);},confirm(){return true;},prompt(){return 'Renamed';}};
   if(proofreader)window.BluntedProofreader=proofreader;
   const workers=[];
   class WorkerStub { constructor(){this.requests=[];workers.push(this);} postMessage(request){this.requests.push(structuredClone(request));} }
@@ -196,6 +198,7 @@ test('asynchronous spelling checks cannot render stale notes after a new edit', 
 });
 test('spelling alternatives update the preview and Apply uses the selected replacement', async()=>{
  const h=await harness({docs:[article('one','I recieve it.')],undoableEdits:true,proofreader:{check:async request=>request.text.includes('recieve')?[spellingIssue(request.text)]:[],reset(){}}});
+ h.get('reviewerSel').value='proofread';await h.get('reviewerSel').fire('change');
  const label=h.get('issues').children.find(n=>n.className==='correction-choice');assert.ok(label);
  const choice=label.children[0];choice.value='relieve';await choice.fire('change');assert.match(h.get('issues').textContent,/Proposedrelieve/);
  await buttons(h.get('issues')).find(b=>b.id==='applyNote').fire('click');assert.equal(h.get('editor').value,'I relieve it.');
@@ -203,7 +206,8 @@ test('spelling alternatives update the preview and Apply uses the selected repla
 test('Keep this word is article-scoped, saved with the article and never rewrites writing', async()=>{
  const proofreader={check:async request=>request.personalWords.includes('recieve')?[]:[spellingIssue(request.text)],reset(){}};
  const h=await harness({docs:[article('one','I recieve it.')],proofreader});
- await buttons(h.get('issues')).find(b=>b.textContent==='Keep this word').fire('click');await h.timers(800);
+ h.get('reviewerSel').value='proofread';await h.get('reviewerSel').fire('change');
+ await buttons(h.get('issues')).find(b=>b.textContent==='Allow word throughout article').fire('click');await h.timers(800);
  assert.equal(h.get('editor').value,'I recieve it.');assert.ok(h.saved.at(-1).personalWords.includes('recieve'));assert.doesNotMatch(h.get('issues').textContent,/Possible misspelling/);
 });
 test('proofreading failure clears Apply but keeps writing, export and saving; editing retries', async()=>{
@@ -216,9 +220,9 @@ test('proofreading failure clears Apply but keeps writing, export and saving; ed
 test('proofreading settings persist and switching both checks off keeps other reviews working', async()=>{
  const requests=[];const h=await harness({proofreader:{check:async request=>{requests.push(request);return [];},reset(){}}});
  h.get('proofreadingDialect').value='british';await h.get('proofreadingDialect').fire('change');await h.timers(200);
- assert.equal(requests.at(-1).dialect,'british');assert.equal(h.prefsSaved.at(-1).proofreadingDialect,'british');
+ assert.equal(requests.at(-1).dialect,'british');await h.timers(800);assert.equal(h.saved.at(-1).reviewSettings.proofreadingDialect,'british');assert.equal(h.prefsSaved.at(-1).proofreadingDialect,undefined);
  h.get('optSpelling').checked=false;await h.get('optSpelling').fire('change');h.get('optGrammar').checked=false;await h.get('optGrammar').fire('change');await h.timers(200);
- assert.equal(h.prefsSaved.at(-1).spelling,false);assert.equal(h.prefsSaved.at(-1).grammar,false);assert.match(h.get('proofreadingStatus').textContent,/checks are off/);assert.equal(h.get('allNotes').disabled,false);
+ await h.timers(800);assert.equal(h.saved.at(-1).reviewSettings.spelling,false);assert.equal(h.saved.at(-1).reviewSettings.grammar,false);assert.match(h.get('proofreadingStatus').textContent,/checks are off/);assert.equal(h.get('allNotes').disabled,false);
 });
 
 test('editing the title immediately invalidates a heading correction before analysis debounce', async()=>{
@@ -232,4 +236,26 @@ test('editing the title immediately invalidates a heading correction before anal
  await h.timers(150);assert.match(h.get('issues').textContent,/Proposed## Section/);
  await buttons(h.get('issues')).find(b=>b.id==='applyNote').fire('click');
  assert.equal(h.get('editor').value,'## Section\n\nBody.');assert.equal(h.get('docTitle').value,'An article title');
+});
+
+test('sentence split previews and Apply saves the complete replacement',async()=>{
+ const text='We reviewed the full report with our team during the morning meeting, but we still need more time to check the final results and share our findings.';
+ const h=await harness({docs:[article('one',text)],undoableEdits:true});
+ const expected=text.replace(', but ','. But ');
+ assert.ok(h.get('issues').textContent.includes('Proposed'+expected));
+ await buttons(h.get('issues')).find(b=>b.id==='applyNote').fire('click');await h.timers(800);
+ assert.equal(h.get('editor').value,expected);assert.equal(h.saved.at(-1).body,expected);
+ assert.match(h.get('copyNote').textContent,/Undo with Cmd\+Z/);
+});
+test('Structure paragraph split uses the preview and save contract',async()=>{
+ const text=('We need more time to review the report. ').repeat(18).trim();
+ const h=await harness({docs:[article('one',text)],undoableEdits:true});
+ h.get('reviewerSel').value='structure';await h.get('reviewerSel').fire('change');
+ const issue=writer.structureReport(text).issues.find(i=>i.ruleId==='long-paragraph');
+ assert.equal(buttons(h.get('issues')).some(b=>b.id==='applyNote'),false);
+ const choice=h.get('issues').children.find(n=>n.tagName==='LABEL').children[0];choice.value='2';await choice.fire('change');
+ const expected=issue.breakOptions[2].replacement;
+ assert.ok(h.get('issues').textContent.includes('Proposed'+expected));
+ await buttons(h.get('issues')).find(b=>b.id==='applyNote').fire('click');await h.timers(800);
+ assert.equal(h.get('editor').value,expected);assert.equal(h.saved.at(-1).body,expected);
 });

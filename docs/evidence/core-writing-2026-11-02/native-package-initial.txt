@@ -1,0 +1,22 @@
+        Info Looking up installed tauri packages to check mismatched versions...
+     Running beforeBuildCommand `npm run build && node scripts/bundle-tauri.mjs`
+
+> blunted@1.2.1 build
+> node scripts/build.mjs
+
+blunted: wrote /Users/praveen/Documents/Products/blunted/dist/index.html (27836160 bytes)
+bundle-tauri: wrote src-tauri/frontend/index.html + tauri-adapter.js
+   Compiling blunted v1.2.1 (/Users/praveen/Documents/Products/blunted/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.92s
+       Built application at: /Users/praveen/Documents/Products/blunted/src-tauri/target/debug/blunted
+    Bundling Blunted Core QA.app (/Users/praveen/Documents/Products/blunted/src-tauri/target/debug/bundle/macos/Blunted Core QA.app)
+     Signing with identity "-"
+Signing with identity "-"
+Signing /Users/praveen/Documents/Products/blunted/src-tauri/target/debug/bundle/macos/Blunted Core QA.app/Contents/MacOS/blunted
+/Users/praveen/Documents/Products/blunted/src-tauri/target/debug/bundle/macos/Blunted Core QA.app/Contents/MacOS/blunted: replacing existing signature
+Signing with identity "-"
+Signing /Users/praveen/Documents/Products/blunted/src-tauri/target/debug/bundle/macos/Blunted Core QA.app
+/Users/praveen/Documents/Products/blunted/src-tauri/target/debug/bundle/macos/Blunted Core QA.app: replacing existing signature
+        Warn skipping app notarization, no APPLE_ID & APPLE_PASSWORD & APPLE_TEAM_ID or APPLE_API_KEY & APPLE_API_ISSUER & APPLE_API_KEY_PATH environment variables found
+    Finished 1 bundle at:
+        /Users/praveen/Documents/Products/blunted/src-tauri/target/debug/bundle/macos/Blunted Core QA.app (43.27 MiB)

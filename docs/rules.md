@@ -56,3 +56,50 @@ One-click/bulk fix keeps the first occurrence (`The the` → `The`).
 TODO / FIXME / PLACEHOLDER / XXX / TBD scan, labelled as such. No
 citation/coverage detection is claimed — a citation-shaped string
 proves nothing.
+
+## Sentence alternatives and editorial nudges
+
+Sentence length remains a deterministic measurement. An attached `fix` separately
+carries `kind: structural` and `confidence: heuristic`; neither measurement nor
+word preservation establishes semantic equivalence. Sentence proposals replace a
+single semicolon or comma plus `and`, `but`, `so`, or `yet` with a full stop. They
+retain all words and connectors and capitalize the new sentence start.
+
+The supported family is deliberately narrow: two explicit pronoun subjects,
+with a curated action-verb vocabulary (review, check, complete, change, share,
+send, receive, collect, measure, record, open, close, start, finish, work, walk,
+wait, and need), including documented finite, perfect, and modal forms. Each
+clause needs at least five words. Arbitrary `-ed` words are not clause evidence.
+Questions, exclamations, reporting/thought/wish/denial language, dependencies,
+embedded pronoun clauses, multiple boundaries, Markdown, and uncertain quote
+scope receive guidance without a generated replacement. Straight/curly single
+and double quotation spans are protected across sentence/paragraph boundaries;
+in-word apostrophes remain contractions. An uncertain quote parse abstains.
+Ignored rules and excluded prose ranges remain respected.
+
+For example, “We reviewed the full report with our team during the morning
+meeting, but we still need more time to check the final results and share our
+findings.” can propose a full stop before “But”. Indented code, fenced code
+(including unclosed fences), strike spans, and lazy list/blockquote continuations
+remain guidance-only. Markdown protection considers the containing paragraph,
+not only the candidate sentence.
+
+Sentence-opening changes carry `kind: opening` and `confidence: heuristic`.
+They remain optional changes of emphasis or directness. Dependent tags,
+multiple clauses, quotation content, markup and unsupported sentence forms
+receive no Apply. Capitalization preserves mixed-case names (eBay/iPhone),
+all caps, protected vocabulary and deliberately lowercase openings; ordinary
+lowercase beginnings can be capitalized, including Unicode letters.
+
+Structure exposes `breakOptions: [{at, replacement}]` on long-paragraph notes,
+in source reading order. `at` is a UTF-16 offset relative to the note's
+`exactText`. It provides no default `fix`: the writer must choose a boundary
+before preview and Apply become available. Boundaries inside quotes or protected
+Markdown are excluded; ambiguous quotation scope abstains. The proposed change
+replaces only the boundary whitespace with a paragraph break using the original
+line-ending convention. The engine never identifies an idea transition or ranks
+a midpoint as preferable.
+
+All changes still use the same exact-source/revision-checked, undoable Apply
+path. The author can retain the original, or write their own alternative when
+the automatic rules abstain.

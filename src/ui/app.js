@@ -43,6 +43,7 @@
   var articles = [], libraryReady = false, loadFailed = false, transitioning = false;
   var saveQueue = Promise.resolve(), pendingRestore = null, previewOpen = false;
   var clearing = false, persistenceEpoch = 0, restoreReadRevision = 0, closePending = false, importing = false, localDataCleared = false;
+  var editorialBlocked = "", editorialSources = {}, savedCheckpoints = {}, deskSelection = null, cutPreview = null, editorialDesk = null;
   var reviewer = "clarity", activeNote = null, findingsLimit = 50;
   var panelOpener = null, panelOpeners = {}, prefsTimer = null, leaveResolve = null, workspaceTimer = null;
   var dirty = false;            // unsaved changes vs storage
@@ -51,6 +52,7 @@
   var lastWorkerRev = 0;
   var selectedIssue = -1;
   var composing = false;
+  var canonicalUndo = [], canonicalUndoIndex = -1, pendingCanonicalEdit = null;
   var activeCatFilter = "all";  // category summary tap-to-filter
 
   // Register document shortcuts before wiring optional UI controls. A
@@ -66,7 +68,7 @@
     if (mod && (e.key === "s" || e.key === "S")) {
       if (tauri()) return;
       e.preventDefault();
-      $("btnDownload").click();
+      $("saveWorkingCopy").click();
       return;
     }
     if (mod && (e.key === "f" || e.key === "F")) {
@@ -129,21 +131,24 @@
       }
       return { doc: doc, prefs: prefsOut, recovered: recovered };
     },
-    save: function () {
+    save: function (options) {
       if (clearing) return Promise.resolve(false);
-      if (!prefs.autosave) { setSaveState("Autosave off"); return Promise.resolve(false); }
+      if (editorialProblem(state)) { setSaveState("Saving blocked — export the complete working copy. " + editorialProblem(state)); return Promise.resolve(false); }
+      if (!prefs.autosave && !(options && options.force)) { setSaveState("Autosave off"); return Promise.resolve(false); }
       if (prefs.privateSession) { setSaveState("Private session — not saved"); return Promise.resolve(false); }
       var t = tauri();
       if (loadFailed || !libraryReady && t && t.library) { setSaveState("Storage unavailable — export your article"); return Promise.resolve(false); }
-      var payload = JSON.parse(JSON.stringify({ doc: state, prefs: prefs }));
+      var payload = JSON.parse(JSON.stringify({ doc: state, prefs: presentationPrefs() })), saveEpoch=persistenceEpoch;
       if (t && t.saveDoc) {
         setSaveState("Saving…");
         var snapshot = JSON.stringify(payload.doc);
-        var job = saveQueue.then(function () { return t.saveDoc({ doc: payload.doc, prefs: JSON.parse(JSON.stringify(prefs)) }); }).then(function (result) {
+        var job = saveQueue.then(function () { if(prefs.privateSession || saveEpoch!==persistenceEpoch)return {skipped:true}; return t.saveDoc(payload); }).then(function (result) {
+          if(result && result.skipped)return false;
           $("libraryRecovery").hidden = true;
           var i = articles.findIndex(function (a) { return a.id === payload.doc.id; });
           if (i < 0) articles.push(payload.doc); else articles[i] = payload.doc;
           if (state.id === payload.doc.id && JSON.stringify(state) === snapshot) { setSaveState("Saved"); dirty = false; }
+          acknowledgeEditorial(payload.doc);
           if (result && result.preferencesSaved === false) showStorageNotice("Your article was saved, but preferences could not be saved.", "preferences");
           else clearStorageNotice("preferences");
           if (!$("workspaceDialog").hidden && document.activeElement === editor) renderLibrary();
@@ -174,13 +179,14 @@
           }
         } catch (e) { /* successful main replacement remains available */ }
         setSaveState("Saved"); dirty = false; storageOK = true; storageMsg = "";
-        try { localStorage.setItem(LS_PREFS, JSON.stringify(prefs)); clearStorageNotice("preferences"); }
+        acknowledgeEditorial(payload.doc);
+        try { localStorage.setItem(LS_PREFS, JSON.stringify(presentationPrefs())); clearStorageNotice("preferences"); }
         catch (e) { showStorageNotice("Your article was saved, but preferences could not be saved.", "preferences"); }
         return Promise.resolve(true);
       } catch (e) {
         storageOK = false;
         setSaveState("Saving failed");
-        storageMsg = "Saving failed (storage full or blocked): Download .md to keep a copy.";
+        storageMsg = "Saving failed (storage full or blocked): export the complete working copy from More to keep prose and private material.";
         return Promise.resolve(false);
       }
     },
@@ -214,7 +220,7 @@
     $("portableLibrary").hidden = true;
     $("libraryRecoveryMessage").textContent = "Library unavailable. Your writing is still here. Export a copy, or retry the original library location.";
   }
-  $("exportUnavailableArticle").addEventListener("click", function () { $("btnDownload").click(); });
+  $("exportUnavailableArticle").addEventListener("click", function () { exportWorkingCopy(); });
   $("retryLibrary").addEventListener("click", async function () {
     var button = $("retryLibrary"), t = tauri();
     if (button.disabled || !t || !t.retryLibrary || transitioning) return;
@@ -384,6 +390,20 @@
     }
   }
 
+  var reviewSettingKeys=["activeProfile","profiles","spelling","grammar","proofreadingDialect","includeQuotes"];
+  function presentationPrefs(value){var copy=JSON.parse(JSON.stringify(value||prefs));reviewSettingKeys.forEach(function(k){delete copy[k];});return copy;}
+  function captureReviewSettings(){
+    if(editorialProblem(state))return;
+    state.reviewSettings={};reviewSettingKeys.forEach(function(k){state.reviewSettings[k]=JSON.parse(JSON.stringify(prefs[k]));});
+    state.modeId=prefs.activeProfile;editorialChanged();
+  }
+  function loadReviewSettings(){
+    if(editorialProblem(state)) return;
+    var defaults={activeProfile:normalizeMode(state.modeId),profiles:{},spelling:true,grammar:true,proofreadingDialect:"american",includeQuotes:false};
+    if(state.reviewSettings===undefined && initializing)reviewSettingKeys.forEach(function(k){defaults[k]=JSON.parse(JSON.stringify(prefs[k]));});
+    state.reviewSettings=Object.assign(defaults,state.reviewSettings||{});
+    reviewSettingKeys.forEach(function(k){prefs[k]=JSON.parse(JSON.stringify(state.reviewSettings[k]));});
+  }
   function buildOverrides() {
     var profile = prefs.profiles && prefs.profiles[prefs.activeProfile] || {};
     var o = Object.assign({}, profile, state.ruleOverrides);
@@ -407,9 +427,10 @@
     if (!prefs.profiles) prefs.profiles = {};
     if (!prefs.profiles[prefs.activeProfile]) prefs.profiles[prefs.activeProfile] = {};
     prefs.profiles[prefs.activeProfile][key] = value;
-    runAnalysis(); scheduleSave();
+    captureReviewSettings(); runAnalysis(); scheduleSave();
   }
   function migrateLegacyRuleOverrides() {
+    if(editorialProblem(state))return;
     if (!state.ruleOverrides || !Object.keys(state.ruleOverrides).length) return;
     if (!prefs.profiles) prefs.profiles = {};
     var id = prefs.activeProfile === "essay" ? "essay" : "clear";
@@ -417,7 +438,7 @@
     var rules = Object.assign({}, activeProfileConfig().rules);
     Object.keys(state.ruleOverrides).forEach(function (key) { if (key in rules) rules[key] = state.ruleOverrides[key]; });
     prefs.profiles[id].rules = rules;
-    state.ruleOverrides = {};
+    state.reviewSettings=state.reviewSettings||{};state.reviewSettings.profiles=JSON.parse(JSON.stringify(prefs.profiles));
   }
 
   // ---------- rendering ----------
@@ -431,7 +452,16 @@
       var keys=[];
       function identify(list,prefix){var counts={};list.forEach(function(i){var base=prefix+Engine.dismissalKey(i,editor.value),ordinal=counts[base]||0;counts[base]=ordinal+1;i._legacyDismissalKey=base;i._dismissalKey=base+"|"+ordinal;keys.push(base,i._dismissalKey);});}
       identify(r.issues,"clarity:");identify((r.structure && r.structure.issues)||[],"structure:");
-      var before=state.dismissedNotes||[];state.dismissedNotes=before.filter(function(k){return keys.includes(k);});if(state.dismissedNotes.length!==before.length) dirty=true;
+      if(Engine.edEnsure && !editorialProblem(state)){
+        var editorial=Engine.edEnsure(state),allIssues=r.issues.concat((r.structure&&r.structure.issues)||[]);
+        var legacy=state.dismissedNotes||[],remainingLegacy=[];
+        legacy.forEach(function(key){var matches=allIssues.filter(function(i){return i.to>i.from&&(i._legacyDismissalKey===key||i._dismissalKey===key);});
+          if(!matches.length){remainingLegacy.push(key);return;}
+          var a=Engine.edAnchor(state.body,sourceOffset(matches[0].from),sourceOffset(matches[0].to));
+          if(matches.length!==1 || /\|[0-9]+$/.test(key)){a.detached=true;a.before="\u0000Unresolved legacy occurrence";a.after="";}
+          editorial.keeps.push(newRecord({ruleId:matches[0].ruleId,anchor:a,legacyKey:key}));dirty=true;
+        });state.dismissedNotes=remainingLegacy;
+      }
     }
     renderOutline(r.structure);
     renderScore(r);
@@ -552,12 +582,24 @@
   function renderIssues(r) {
     var focused = document.activeElement;
     var hadReviewFocus = focused && (focused.id === "applyNote" || focused.id === "dismissNote" || focused.id === "issues");
-    var candidates = reviewer === "structure" ? ((r.structure && r.structure.issues) || []) : r.issues;
+    var proofCategories=["spelling","grammar","repeated","todo"];
+    var candidates = reviewer === "structure" ? ((r.structure && r.structure.issues) || []).concat(r.issues.filter(function(i){return ["paragraph","length"].includes(i.category);})) : r.issues.filter(function(i){return reviewer==="proofread" ? proofCategories.includes(i.category) : !proofCategories.concat(["paragraph","length"]).includes(i.category);});
+    var english=!(r.metrics.language && r.metrics.language.englishLikely===false), rules=r.config.rules||{};
+    function enabled(rule){return rules[rule]!==false && rules[rule]!=="off" && !(state.ignoredRuleIds||[]).includes(rule);}
+    var coverage=[];
+    if(reviewer==="proofread"){
+      if(prefs.spelling)coverage.push("bundled spelling");if(prefs.grammar)coverage.push("bundled grammar");
+      if(english&&enabled("repeated"))coverage.push("repeated words");if(english&&enabled("todo"))coverage.push("placeholders");
+    }else if(reviewer==="structure")coverage=["heading hierarchy","paragraph observations","section lengths","document length observations","optional author questions (separate)"];
+    else if(english){[["wordiness","wordiness"],["filler","optional openings"],["simpler","word choice"],["adverb","adverbs"],["intensifier","intensifiers"],["passive","passive voice"],["hedge","hedges"]].forEach(function(pair){if(enabled(pair[0]))coverage.push(pair[1]);});coverage.push("sentence observations");}
+    if($("passCoverage"))$("passCoverage").textContent=(coverage.length?"Checks enabled: "+coverage.join(", ")+".":"No automated checks enabled in this pass.")+(reviewer==="proofread"?" "+$("proofreadingStatus").textContent:"")+(!english&&reviewer!=="structure"?" English heuristic checks are paused for this text.":"")+" Article exclusions apply.";
+
+    function isKept(i){return !editorialProblem(state) && ((state.editorial||{}).keeps||[]).some(function(k){var a=k.anchor;return k.ruleId===i.ruleId && !a.detached && a.from===sourceOffset(i.from) && a.to===sourceOffset(i.to) && displayText(a.exactText)===i.exactText;});}
     var dismissed = state.dismissedNotes || [];
-    var remaining = candidates.filter(function (i) { return !i.prompt && !(dismissed.includes(noteKey(i)) || dismissed.includes(i._legacyDismissalKey)); });
-    var prompts = candidates.filter(function (i) { return i.prompt && !(dismissed.includes(noteKey(i)) || dismissed.includes(i._legacyDismissalKey)); });
+    var remaining = candidates.filter(function (i) { return !i.prompt && !(isKept(i) || (!Engine.edEnsure && (dismissed.includes(noteKey(i)) || dismissed.includes(i._legacyDismissalKey)))); });
+    var prompts = candidates.filter(function (i) { return i.prompt && !(isKept(i) || (!Engine.edEnsure && (dismissed.includes(noteKey(i)) || dismissed.includes(i._legacyDismissalKey)))); });
     r._remaining = remaining; r._prompts = prompts;
-    r._dismissed = candidates.filter(function (i) { return dismissed.includes(noteKey(i)) || dismissed.includes(i._legacyDismissalKey); });
+    r._dismissed = candidates.filter(function (i) { return isKept(i) || (!Engine.edEnsure && (dismissed.includes(noteKey(i)) || dismissed.includes(i._legacyDismissalKey))); });
     var group = $("findingGroup").value || "remaining";
     r._uiList = group === "prompts" ? prompts : group === "dismissed" ? r._dismissed : remaining;
     var unfilteredCount=r._uiList.length;
@@ -574,7 +616,7 @@
     issuesEl.textContent = ""; issuesEl.setAttribute("aria-busy", "false");
     if (!activeNote) {
       var empty = document.createElement("p"); empty.className = "muted";
-      empty.textContent = activeCatFilter!=="all" && unfilteredCount ? "No notes in this category. Change the filter in Options." : group === "dismissed" ? "No dismissed notes." : group === "prompts" ? "No self-review prompts for this article." : r._dismissed.filter(function(i){return !i.prompt;}).length ? "No remaining findings. Your dismissed notes are kept separately." : "No findings detected. This is not a judgment of the article’s meaning.";
+      empty.textContent = activeCatFilter!=="all" && unfilteredCount ? "No notes in this category. Change the filter in Options." : group === "dismissed" ? "No dismissed notes." : group === "prompts" ? "No self-review prompts for this article." : r._dismissed.filter(function(i){return !i.prompt;}).length ? "No remaining findings. Your dismissed notes are kept separately." : "No findings from the checks listed in this pass. This does not assess meaning or publication readiness.";
       issuesEl.appendChild(empty);
       if (prompts.length && group === "remaining") { var promptButton = document.createElement("button"); promptButton.type="button"; promptButton.textContent="Self-review prompts ("+prompts.length+")"; promptButton.addEventListener("click",function(){ $("findingGroup").value="prompts"; activeNote=null; renderIssues(r); renderBackdrop(editor.value,r); }); issuesEl.appendChild(promptButton); }
     } else {
@@ -584,13 +626,24 @@
       var explanation = document.createElement("p"); explanation.className = "note-explanation"; explanation.textContent = issue.explanation;
       issuesEl.appendChild(category); issuesEl.appendChild(excerpt); issuesEl.appendChild(explanation);
       var actions = document.createElement("div"); actions.className = "note-actions";
+      if(issue.breakOptions && issue.breakOptions.length && group!=="dismissed") {
+        var breakLabel=document.createElement("label");breakLabel.textContent="Choose a break ";
+        var breakChoice=document.createElement("select");breakChoice.id="paragraphBreakChoice";
+        var none=document.createElement("option");none.value="";none.textContent="Leave paragraph intact";breakChoice.appendChild(none);
+        issue.breakOptions.forEach(function(option,index){var item=document.createElement("option");item.value=String(index);item.textContent="After: "+issue.exactText.slice(Math.max(0,option.at-70),option.at).trim();breakChoice.appendChild(item);});
+        breakChoice.value=issue._breakChoice===undefined?"":String(issue._breakChoice);
+        breakChoice.addEventListener("change",function(){if(lastAnalysis!==r||r.textRevision!==currentRev)return;if(breakChoice.value===""){delete issue.fix;delete issue._breakChoice;}else{issue._breakChoice=Number(breakChoice.value);issue.fix={replacement:issue.breakOptions[issue._breakChoice].replacement,kind:"structural",confidence:"heuristic"};}renderIssues(r);$("paragraphBreakChoice").focus();});
+        breakLabel.appendChild(breakChoice);issuesEl.appendChild(breakLabel);
+      }
+      var context=document.createElement("details"),contextTitle=document.createElement("summary"),contextText=document.createElement("pre");contextText.tabIndex=0;contextTitle.textContent="Surrounding context";contextText.textContent=editor.value.slice(Math.max(0,editor.value.lastIndexOf("\n\n",Math.max(0,issue.from-1))),Math.min(editor.value.length,issue.to+600));context.appendChild(contextTitle);context.appendChild(contextText);issuesEl.appendChild(context);
+      if(!editorialProblem(state))((state.editorial||{}).preserves||[]).forEach(function(p){if(!p.anchor.detached&&p.anchor.from<sourceOffset(issue.to)&&p.anchor.to>sourceOffset(issue.from)){var preserved=document.createElement("p");preserved.className="preserve-overlap";preserved.textContent="Preserve this: "+p.anchor.exactText+(p.reason?" — "+p.reason:"");issuesEl.appendChild(preserved);}});
       var correction = Engine.correctionForIssue(editor.value, issue);
       if (correction && group !== "dismissed") {
         var preview = document.createElement("div"); preview.className = "correction-preview";
         var beforeLabel = document.createElement("p"); beforeLabel.className = "muted"; beforeLabel.textContent = "Original";
-        var before = document.createElement("pre"); before.textContent = correction.expectedText;
+        var before = document.createElement("pre"); before.tabIndex=0; before.textContent = correction.expectedText;
         var afterLabel = document.createElement("p"); afterLabel.className = "muted"; afterLabel.textContent = "Proposed";
-        var after = document.createElement("pre"); after.textContent = correction.replacement || "(Remove this text)";
+        var after = document.createElement("pre"); after.tabIndex=0; after.textContent = correction.replacement || "(Remove this text)";
         preview.appendChild(beforeLabel); preview.appendChild(before); preview.appendChild(afterLabel); preview.appendChild(after);
         issuesEl.appendChild(preview);
         if (issue.fix.replacements && issue.fix.replacements.length > 1) {
@@ -608,7 +661,7 @@
       var show = document.createElement("button"); show.type="button"; show.textContent="Show passage";
       show.addEventListener("click",function(){selectIssue(selectedIssue);}); actions.appendChild(show);
       if (issue.category === "spelling" && /^[\p{L}]+(?:['’][\p{L}]+)*$/u.test(issue.exactText)) {
-        var keepWord = document.createElement("button"); keepWord.type = "button"; keepWord.textContent = "Keep this word";
+        var keepWord = document.createElement("button"); keepWord.type = "button"; keepWord.textContent = "Allow word throughout article";
         keepWord.addEventListener("click", function () {
           if (lastAnalysis !== r || r.textRevision !== currentRev || transitioning || closePending) return;
           if ((state.personalWords || []).length >= 300 && !state.personalWords.includes(issue.exactText)) {
@@ -619,15 +672,18 @@
           issuesEl.focus();
         }); actions.appendChild(keepWord);
       }
-      var dismiss = document.createElement("button"); dismiss.id="dismissNote"; dismiss.type="button"; dismiss.textContent = group === "dismissed" ? "Restore note" : "Dismiss";
+      if(editorialDesk && group!=="dismissed" && issue.to>issue.from){var alternativeButton=document.createElement("button");alternativeButton.type="button";alternativeButton.textContent="Write an alternative";alternativeButton.addEventListener("click",function(){if(lastAnalysis!==r||r.textRevision!==currentRev||composing)return;editor.setSelectionRange(issue.from,issue.to);deskSelection=deskPosition();editorialDesk.open("alternative");});actions.appendChild(alternativeButton);}
+      var dismiss = document.createElement("button"); dismiss.id="dismissNote"; dismiss.type="button"; dismiss.textContent = group === "dismissed" ? "Review again" : "Keep this";
       dismiss.addEventListener("click",function(){
+        if(lastAnalysis!==r || r.textRevision!==currentRev || transitioning || closePending || editorialProblem(state))return;
+        if(Engine.edEnsure){var kept=Engine.edEnsure(state);if(group==="dismissed")kept.keeps=kept.keeps.filter(function(k){return !(k.ruleId===issue.ruleId&&!k.anchor.detached&&k.anchor.from===sourceOffset(issue.from)&&k.anchor.to===sourceOffset(issue.to)&&displayText(k.anchor.exactText)===issue.exactText);});else if(issue.to>issue.from)kept.keeps.push(newRecord({ruleId:issue.ruleId,anchor:Engine.edAnchor(state.body,sourceOffset(issue.from),sourceOffset(issue.to))}));}
         var key = noteKey(issue);
         var legacy=issue._legacyDismissalKey, hadLegacy=(state.dismissedNotes||[]).includes(legacy);
         state.dismissedNotes = (state.dismissedNotes || []).filter(function(k){return k!==key && !(group==="dismissed" && k===legacy);});
         if(group==="dismissed" && hadLegacy) candidates.filter(function(i){return i!==issue && i._legacyDismissalKey===legacy;}).forEach(function(i){if(!state.dismissedNotes.includes(noteKey(i)))state.dismissedNotes.push(noteKey(i));});
-        if (group !== "dismissed") state.dismissedNotes.push(key);
+        if (group !== "dismissed" && (!Engine.edEnsure || issue.to===issue.from)) state.dismissedNotes.push(key);
         dirty=true; activeNote={from:issue.from, ruleId:"", exactText:""}; scheduleSave(); renderIssues(r); renderBackdrop(editor.value,r); issuesEl.focus();
-        srStatus.textContent = group === "dismissed" ? "Note restored." : "Note dismissed.";
+        srStatus.textContent = group === "dismissed" ? "Finding restored for review." : "Passage kept by your choice.";
       }); actions.appendChild(dismiss); issuesEl.appendChild(actions);
     }
     if (!$("findingsView").hidden) renderFindings();
@@ -688,7 +744,7 @@
 
   // Both reviewers use the same guarded edit, through the native undo manager.
   function applyFix(issue, revision) {
-    if (transitioning || closePending || composing) return false;
+    if (transitioning || closePending || composing || editorialProblem(state)) return false;
     var correction = Engine.correctionForIssue(editor.value, issue);
     if (revision !== currentRev || !correction) {
       copyNote.textContent = "Text changed — change not applied. Review the passage again.";
@@ -714,7 +770,7 @@
   function highlightNote(idx) { var list=currentNotes();if(!list[idx]) return;activeNote=list[idx];renderIssues(lastAnalysis);renderBackdrop(editor.value,lastAnalysis); }
 
   function announceStatus() {
-    if (!lastAnalysis) return;
+    if (!lastAnalysis || prefs.review!=="review" || previewOpen) return;
     var m = lastAnalysis.metrics;
     var g = m.grade ? (m.grade.label === "College+" ? "College plus" : "grade " + m.grade.label) : "no steady grade yet";
     var n = (lastAnalysis._uiList || []).length;
@@ -837,14 +893,29 @@
     issuesEl.setAttribute("aria-busy", "true");
     var apply=$("applyNote"); if(apply) apply.disabled=true;
     var choice=$("correctionChoice"); if(choice) choice.disabled=true;
+    var boundary=$("paragraphBreakChoice");if(boundary)boundary.disabled=true;
     $("proofreadingStatus").textContent = prefs.spelling || prefs.grammar ? "Review will update after this edit." : "Spelling and grammar checks are off.";
     $("articleOutline").setAttribute("aria-busy", "true");
   }
-  function onTextInput() {
+  function displayText(body){return Engine.tsDisplay?Engine.tsDisplay(body):body;}
+  function sourceOffset(offset){return Engine.tsSourceOffset?Engine.tsSourceOffset(state.body,offset):offset;}
+  function displayOffset(offset){return Engine.tsDisplayOffset?Engine.tsDisplayOffset(state.body,offset):offset;}
+  function canonicalInput(event){
+    var old=state.body, next;
+    if(pendingCanonicalEdit && pendingCanonicalEdit.before===old && displayText(pendingCanonicalEdit.after)===editor.value){next=pendingCanonicalEdit.after;pendingCanonicalEdit=null;canonicalUndo=canonicalUndoIndex<0?[old]:canonicalUndo.slice(0,canonicalUndoIndex+1);canonicalUndo.push(next);canonicalUndoIndex=canonicalUndo.length-1;return next;}
+    if(canonicalUndoIndex<0){canonicalUndo=[old];canonicalUndoIndex=0;}
+    var direction=event&&event.inputType==="historyUndo"?-1:event&&event.inputType==="historyRedo"?1:0;
+    if(direction){for(var i=canonicalUndoIndex+direction;i>=0&&i<canonicalUndo.length;i+=direction){if(displayText(canonicalUndo[i])===editor.value){next=canonicalUndo[i];canonicalUndoIndex=i;break;}}}
+    if(next===undefined){next=Engine.tsAcceptInput?Engine.tsAcceptInput(old,editor.value):editor.value;if(next!==old){canonicalUndo=canonicalUndo.slice(0,canonicalUndoIndex+1);canonicalUndo.push(next);canonicalUndoIndex++;}}
+    return next;
+  }
+  function onTextInput(event) {
     localDataCleared = false;
     invalidateAnalysis();
     backdrop.textContent = editor.value;
-    state.body = editor.value;
+    var canonical=canonicalInput(event);
+    if (Engine.edRemap && !editorialProblem(state)) Engine.edRemap(state, state.body, canonical);
+    state.body = canonical;
     state.updatedAt = new Date().toISOString();
     dirty = true;
     setSaveState(prefs.privateSession ? "Private session — not saved" : "Editing…");
@@ -956,7 +1027,7 @@
   });
   $("profileSel").addEventListener("change", function (e) {
     prefs.activeProfile = e.target.value === "essay" ? "essay" : "clear";
-    state.modeId = prefs.activeProfile; renderProfileControls(); updateCustomNote(); runAnalysis(); scheduleSave();
+    state.modeId = prefs.activeProfile; captureReviewSettings(); renderProfileControls(); updateCustomNote(); runAnalysis(); scheduleSave();
   });
   ["targetGrade", "yellowWords", "redWords", "yellowGrade", "redGrade", "minGradeWords"].forEach(function (key) {
     $(key).addEventListener("change", function (e) {
@@ -969,6 +1040,7 @@
   });
   $("btnResetMode").addEventListener("click", function () {
     if (prefs.profiles) delete prefs.profiles[prefs.activeProfile];
+    captureReviewSettings();
     renderProfileControls(); runAnalysis(); scheduleSave();
   });
   $("btnLearnSample").addEventListener("click", function () {
@@ -1008,7 +1080,7 @@
     else e.target.value = String(prefs.lineHeight || 1.8);
   });
   $("optHeader").addEventListener("change", function (e) {
-    prefs.exportHeadline = e.target.checked; scheduleSave(); schedulePrefs();
+    prefs.exportHeadline = e.target.checked; if(previewOpen)renderReading($("readingPreview")); scheduleSave(); schedulePrefs();
   });
   $("wpm").addEventListener("change", function (e) {
     var v = parseInt(e.target.value, 10);
@@ -1016,12 +1088,18 @@
     else e.target.value = prefs.wpm;
   });
   $("optQuotes").addEventListener("change", function (e) {
-    prefs.includeQuotes = e.target.checked; runAnalysis(); scheduleSave(); schedulePrefs();
+    prefs.includeQuotes = e.target.checked; captureReviewSettings(); runAnalysis(); scheduleSave(); schedulePrefs();
   });
-  $("optPrivate").addEventListener("change", function (e) {
-    prefs.privateSession = e.target.checked;
-    setSaveState(prefs.privateSession ? "Private session — not saved" : "—");
-    scheduleSave(); schedulePrefs();
+  $("optPrivate").addEventListener("change", async function (e) {
+    var next=e.target.checked;
+    if(transitioning||closePending){e.target.checked=prefs.privateSession;return;}
+    transitioning=true;setWorkspaceBusy(true);clearTimeout(saveTimer);clearTimeout(prefsTimer);clearTimeout(workspaceTimer);
+    try{
+      // Finish previously authorized normal writes before private editing begins.
+      await saveQueue; persistenceEpoch++; prefs.privateSession=next;
+      setSaveState(next ? "Private session — not saved" : "Private session ended — saving enabled according to Autosave");
+      if(!next){scheduleSave();schedulePrefs();}else preferenceStatus("Private session: changes are temporary and are not saved.");
+    }finally{transitioning=false;setWorkspaceBusy(false);}
   });
   $("optAutoSave").addEventListener("change", function (e) {
     prefs.autosave = e.target.checked;
@@ -1033,12 +1111,12 @@
   });
   ["spelling", "grammar"].forEach(function (key) {
     $("opt" + key.charAt(0).toUpperCase() + key.slice(1)).addEventListener("change", function (e) {
-      prefs[key] = e.target.checked; runAnalysis(); schedulePrefs();
+      prefs[key] = e.target.checked; captureReviewSettings(); runAnalysis(); schedulePrefs();
     });
   });
   $("proofreadingDialect").addEventListener("change", function (e) {
     if (["american", "british", "australian", "canadian", "indian"].indexOf(e.target.value) < 0) return;
-    prefs.proofreadingDialect = e.target.value; runAnalysis(); schedulePrefs();
+    prefs.proofreadingDialect = e.target.value; captureReviewSettings(); runAnalysis(); schedulePrefs();
   });
 
   function applyPrefs() {
@@ -1062,34 +1140,38 @@
   }
 
   // Write / Review
-  function setReview(v) {
+  function setReview(v, remember) {
     closePreview();prefs.review=v;document.body.dataset.review=v;
     $("viewWrite").setAttribute("aria-pressed",v==="write" ? "true":"false");$("viewReview").setAttribute("aria-pressed",v==="review" ? "true":"false");$("viewPreview").setAttribute("aria-pressed","false");
     $("reviewInspector").hidden=v!=="review";
+    if(v!=="review")srStatus.textContent="";
     if(v==="review" && lastAnalysis){ renderIssues(lastAnalysis);renderBackdrop(editor.value,lastAnalysis); }
-    schedulePrefs();
+    renderBackdrop(editor.value,lastAnalysis); if(remember!==false)rememberWorkspace(); schedulePrefs();
   }
   $("viewWrite").addEventListener("click", function () { rememberWorkspace(); setReview("write"); });
   $("viewReview").addEventListener("click", function () { rememberWorkspace(); setReview("review"); if(activeNote) scrollToOffset(activeNote.from); });
 
   // ---------- actions ----------
+  function hasWorkingMaterial() {
+    var e=state.editorial;
+    return !!(dirty || state.title || state.body || editorialProblem(state) || e && (e.nextStep || e.alternative || ["notes","cuts","keeps","preserves","checkpoints"].some(function(k){return e[k]&&e[k].length;})));
+  }
   function confirmReplace() {
-    if (!dirty && !editor.value) return true;
-    if (!editor.value) return true;
-    return window.confirm("Replace the current draft? Unsaved changes will be lost. Choose Cancel, then Download .md to keep a copy.");
+    if (!hasWorkingMaterial()) return true;
+    return window.confirm("Replace this portable working copy, including its private notes, cuts, checkpoints and alternatives? Choose Cancel and export the complete working copy first to keep it.");
   }
 
   $("btnNew").addEventListener("click", async function () {
-    if (transitioning || closePending) return;
+    if (transitioning || closePending || composing) return;
     if (tauri() && tauri().library) { await newArticle(); return; }
     if (!confirmReplace()) return;
     state = freshDoc();
-    loadDocIntoUI(); setReview("write"); runAnalysis(); store.save();
+    loadDocIntoUI(); setReview("write"); runAnalysis(); dirty = true; store.save();
   });
 
   $("btnOpen").addEventListener("click", function () { $("filePick").click(); });
   $("filePick").addEventListener("change", function (e) {
-    if (transitioning || closePending) return;
+    if (transitioning || closePending || composing) return;
     var epoch = persistenceEpoch;
     var f = e.target.files && e.target.files[0];
     if (!f) return;
@@ -1097,7 +1179,7 @@
     var rd = new FileReader();
     rd.onload = async function () {
       if (transitioning || closePending || epoch !== persistenceEpoch) return;
-      var text = String(rd.result || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      var text = String(rd.result || "");
       var next = freshDoc(); next.body = text; next.title = (f.name || "").replace(/\.(txt|md|markdown)$/i, "").slice(0,120);
       if (tauri() && tauri().library) {
         if (transitioning || closePending) { copyNote.textContent = "Finish the current library operation before importing."; return; }
@@ -1194,7 +1276,7 @@
     return name;
   }
 
-  function exportText(markdown) { return Engine.exportArticle ? Engine.exportArticle(state.title,editor.value,{headline:prefs.exportHeadline!==false,markdown:markdown}) : editor.value; }
+  function exportText(markdown) { return Engine.exportArticle ? Engine.exportArticle(state.title,state.body,{headline:prefs.exportHeadline!==false,markdown:markdown}) : state.body; }
   function buildMarkdown() { return exportText(true); }
 
   function fallbackDownload(blob, name, ext, headerAware) {
@@ -1212,7 +1294,7 @@
   $("btnExportSettings").addEventListener("click", function () {
     var data = {
       app: "blunted", version: 2,
-      prefs: prefs, ruleOverrides: state.ruleOverrides, ignoredTerms: state.ignoredTerms, personalWords: state.personalWords,
+      prefs: presentationPrefs(), reviewSettings: state.reviewSettings, ruleOverrides: state.ruleOverrides, ignoredTerms: state.ignoredTerms, personalWords: state.personalWords,
     };
     var blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
     var a = document.createElement("a");
@@ -1226,35 +1308,30 @@
 
   $("btnImportSettings").addEventListener("click", function () { $("settingsPick").click(); });
   $("settingsPick").addEventListener("change", function (e) {
-    if (transitioning || closePending) return;
+    if (transitioning || closePending || composing) return;
     var epoch = persistenceEpoch;
     var f = e.target.files && e.target.files[0];
     if (!f) return;
     var rd = new FileReader();
     rd.onload = function () {
-      if (transitioning || closePending || epoch !== persistenceEpoch) return;
-      var ok = false;
+      if (transitioning || closePending || composing || epoch !== persistenceEpoch) return;
+      var candidate, candidatePrefs;
       try {
         var data = JSON.parse(String(rd.result || ""));
-        if (data && data.app === "blunted" && data.prefs) {
-          prefs = sanitizePrefs(data.prefs);
-          state.ruleOverrides = sanitizeOverrides(data.ruleOverrides);
-          state.ignoredTerms = Array.isArray(data.ignoredTerms)
-            ? data.ignoredTerms.filter(function (s) { return typeof s === "string"; }).map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 200)
-            : [];
-          state.personalWords = Array.isArray(data.personalWords) ? data.personalWords.filter(function (s) { return typeof s === "string"; }).slice(0, 300) : [];
-          migrateLegacyRuleOverrides();
-          ok = true;
-        }
-      } catch (err) { ok = false; }
-      if (ok) {
-        applyPrefs();
-        setReview(prefs.review === "write" ? "write" : "review");
-        loadDocIntoUI(); runAnalysis(); scheduleSave();
-        copyNote.textContent = "Settings imported.";
-      } else {
-        copyNote.textContent = "That file is not a blunted settings file — nothing changed.";
-      }
+        if(!data || data.app!=="blunted" || !data.prefs)throw new Error("Unsupported settings");
+        candidate=JSON.parse(JSON.stringify(state));candidatePrefs=sanitizePrefs(data.prefs);
+        // Importing preferences never changes the active privacy boundary.
+        candidatePrefs.privateSession=prefs.privateSession;
+        candidate.ruleOverrides=sanitizeOverrides(data.ruleOverrides);
+        for(var field of ["ignoredTerms","personalWords"]){if(data[field]!==undefined && (!Array.isArray(data[field])||data[field].some(function(v){return typeof v!=="string";})))throw new Error("Invalid vocabulary");candidate[field]=(data[field]||[]).slice();}
+        if(data.reviewSettings!==undefined)candidate.reviewSettings=JSON.parse(JSON.stringify(data.reviewSettings));
+        else {candidate.reviewSettings={};reviewSettingKeys.forEach(function(k){candidate.reviewSettings[k]=JSON.parse(JSON.stringify(candidatePrefs[k]));});}
+        if(Engine.edValidateArticle)Engine.edValidateArticle(candidate);
+      } catch(err){copyNote.textContent="That settings file could not be imported — nothing changed.";return;}
+      state=candidate;prefs=candidatePrefs;loadReviewSettings();applyPrefs();renderProfileControls();
+      $("ignoredTerms").value=state.ignoredTerms.join(", ");$("personalWords").value=state.personalWords.join(", ");
+      setReview(prefs.review==="write"?"write":"review");editorialChanged();runAnalysis();schedulePrefs();
+      copyNote.textContent="Settings imported for this article.";
     };
     try { rd.readAsText(f); } catch (err) { copyNote.textContent = "Could not read that file — nothing changed."; }
     e.target.value = "";
@@ -1275,11 +1352,11 @@
   var SAMPLE = "The Editor’s Test\n\nDr. Rao measured 3.14 ml on Tuesday. It was written in the lab notebook at 9 a.m.\n\nIt is important to note that the samples were collected in order to facilitate subsequent analysis. We utilize approximately 5 ml per run, and the results were surprising.\n\nFriendly staff reply quickly. Really very good.\n\nThe the report needs tightening before Friday.";
   $("btnSample").addEventListener("click", function () {
     if (transitioning || closePending) return;
-    if (editor.value && !window.confirm("Load the labelled sample? This replaces the current draft.")) return;
+    if (hasWorkingMaterial() && !window.confirm("Load the labelled sample? This replaces the current draft and its private working material. Export the complete working copy first to retain it.")) return;
     state = freshDoc();
     state.title = "Sample";
     state.body = SAMPLE;
-    loadDocIntoUI(); setReview("write"); runAnalysis(); store.save();
+    loadDocIntoUI(); setReview("write"); runAnalysis(); dirty=true;store.save();
   });
 
   $("prevIssue").addEventListener("click", function () { stepIssue(-1); });
@@ -1355,11 +1432,14 @@
   }
 
   function loadDocIntoUI() {
+    if (editorialDesk) editorialDesk.close({force:true,discard:true});
+    prepareEditorial();loadReviewSettings();applyPrefs();renderProfileControls();
     closePreview();
     activeNote=null;
     clearTimeout(debounceTimer); currentRev += 1; lastAnalysis = null;
     activeCatFilter = "all";$("categoryFilter").value="all";
-    editor.value = state.body || "";
+    canonicalUndo=[state.body];canonicalUndoIndex=0;pendingCanonicalEdit=null;
+    editor.value = displayText(state.body || "");
     $("docTitle").value = state.title || "";
     $("ignoredTerms").value = (state.ignoredTerms || []).join(", ");
     $("personalWords").value = (state.personalWords || []).join(", ");
@@ -1377,10 +1457,174 @@
     saveTimer = setTimeout(function () { if (!clearing && epoch === persistenceEpoch) store.save(); }, 800);
   }
 
+  // Editorial data shares the article's save/transition boundary. No metadata store.
+  function editorialProblem(article) {
+    if (!Engine.edValidate) return "";
+    try { var original=editorialSources[article.id];if(original){Engine.edValidate(original.editorial);if(original.reviewSettings!==undefined)Engine.edValidateArticle(original);} Engine.edValidate(article.editorial); if(Engine.edValidateArticle && article.reviewSettings!==undefined) Engine.edValidateArticle(article); return ""; } catch (e) { return e.message || "Unsupported editorial material."; }
+  }
+  function prepareEditorial() {
+    editorialBlocked = editorialProblem(state); cutPreview = null;
+    if (editorialBlocked) {
+      if (!editorialSources[state.id]) editorialSources[state.id] = JSON.parse(JSON.stringify(state));
+      showStorageNotice("Editorial material could not be read. Saving is blocked; export the complete working copy. " + editorialBlocked, "article");
+    } else if (Engine.edReconcile) Engine.edReconcile(state);
+
+  }
+  function acknowledgeEditorial(article) {
+    if (editorialProblem(article)) return;
+    savedCheckpoints[article.id] = ((article.editorial || {}).checkpoints || []).map(function (c) { return c.id; });
+    if (editorialDesk) editorialDesk.render();
+  }
+  function editorialChanged() {
+    state.updatedAt = new Date().toISOString(); dirty = true; localDataCleared = false;
+    setSaveState(prefs.privateSession ? "Private session — not saved" : "Editing…"); scheduleSave();
+  }
+  function deskPosition() {
+    return {from:sourceOffset(editor.selectionStart),to:sourceOffset(editor.selectionEnd),scroll:editor.scrollTop,page:window.scrollY || 0,articleId:state.id,baseBody:state.body};
+  }
+  function restoreDeskPosition() {
+    if (!deskSelection || deskSelection.articleId !== state.id || previewOpen) return;
+    editor.focus(); editor.setSelectionRange(displayOffset(Math.min(deskSelection.from,state.body.length)), displayOffset(Math.min(deskSelection.to,state.body.length)));
+    editor.scrollTop=deskSelection.scroll; if(window.scrollTo) window.scrollTo(0,deskSelection.page);
+  }
+  function selectedAnchor() {
+    if (!deskSelection || deskSelection.articleId !== state.id || deskSelection.baseBody !== state.body) throw new Error("The passage changed. Close the desk and select it again.");
+    return Engine.edAnchor(state.body,deskSelection.from,deskSelection.to);
+  }
+  function newRecord(fields) {
+    var now=new Date().toISOString(); return Object.assign({id:articleId(),createdAt:now,updatedAt:now},fields);
+  }
+  function editCanonical(from,to,replacement,baseBody) {
+    if(composing || editor.value!==displayText(baseBody) || state.body!==baseBody) { copyNote.textContent="The passage changed or composition is active. Select and preview it again.";return false; }
+    var previous=deskPosition(), revision=currentRev;
+    editor.focus();editor.setSelectionRange(displayOffset(from),displayOffset(to));
+    pendingCanonicalEdit={before:baseBody,after:baseBody.slice(0,from)+replacement+baseBody.slice(to)};
+    var success=false;try{success=document.execCommand(replacement ? "insertText":"delete",false,displayText(replacement));}catch(e){}
+    if(!success){pendingCanonicalEdit=null;editor.setSelectionRange(displayOffset(previous.from),displayOffset(previous.to));editor.scrollTop=previous.scroll;copyNote.textContent="An undoable edit was unavailable. The manuscript is unchanged.";return false;}
+    if(revision===currentRev) onTextInput();
+    pendingCanonicalEdit=null;deskSelection=deskPosition();return true;
+  }
+  if($("saveWorkingCopy"))$("saveWorkingCopy").addEventListener("click",async function(){
+    if(transitioning||closePending||composing)return;
+    if(editorialDesk&&editorialDesk.hasUnsaved()){copyNote.textContent="Save unfinished desk fields before saving the article.";return;}
+    clearTimeout(saveTimer);await explicitArticleSave();
+  });
+  async function explicitArticleSave() {
+    return await store.save({force:true});
+  }
+  async function editorialAction(name,payload) {
+    if(transitioning || closePending || composing || editorialProblem(state)) return false;
+    payload=payload||{};var ed=Engine.edEnsure(state), record, anchor, now=new Date().toISOString();
+    try {
+      if(name==="nextStep") ed.nextStep=payload.text;
+      else if(name==="noteSave") {
+        record=ed.notes.find(function(n){return n.id===payload.id;});
+        if(record){record.text=payload.text;record.updatedAt=now;}
+        else ed.notes.push(newRecord({text:payload.text,anchor:payload.passage ? selectedAnchor():null}));
+      } else if(name==="preserveSave") {
+        record=ed.preserves.find(function(n){return n.id===payload.id;});
+        if(record){record.reason=payload.text;record.updatedAt=now;}
+        else ed.preserves.push(newRecord({reason:payload.text,anchor:selectedAnchor()}));
+      } else if(name==="reattach") {
+        if(!["notes","preserves","keeps"].includes(payload.kind)) return false;
+        record=ed[payload.kind].find(function(n){return n.id===payload.id;});if(!record)return false;
+        record.anchor=selectedAnchor();record.updatedAt=now;
+      } else if(["noteDelete","preserveDelete","cutDelete","checkpointDelete","keepDelete"].includes(name)) {
+        var kind={noteDelete:"notes",preserveDelete:"preserves",cutDelete:"cuts",checkpointDelete:"checkpoints",keepDelete:"keeps"}[name];
+        ed[kind]=ed[kind].filter(function(n){return n.id!==payload.id;});
+      } else if(name==="cutSave") {
+        anchor=selectedAnchor();
+        record=newRecord({text:anchor.exactText,sourceArticleId:state.id,sourceTitle:state.title,before:anchor.before,after:anchor.after,annotations:[]});
+        ["notes","preserves"].forEach(function(kind){ed[kind].forEach(function(n){if(n.anchor && !n.anchor.detached && n.anchor.from<anchor.to && n.anchor.to>anchor.from)record.annotations.push({kind:kind==="notes"?"note":"preserve",text:kind==="notes"?n.text:n.reason,anchor:Engine.edClone(n.anchor)});});});
+        ed.cuts.push(record); editorialChanged();
+        // Capture before removal. A failed native edit retains both manuscript and cut.
+        var removed=editCanonical(anchor.from,anchor.to,"",state.body);
+        if(!removed){editorialDesk.status("Cut captured, but removal failed. The original passage remains.");editorialDesk.render();return false;}
+      } else if(name==="cutRestorePreview") {
+        record=ed.cuts.find(function(n){return n.id===payload.id;});if(!record)return false;
+        if(!deskSelection || deskSelection.articleId!==state.id || deskSelection.baseBody!==state.body)throw new Error("Close the desk and choose a fresh insertion point.");
+        var at=deskSelection.from, left=state.body.slice(Math.max(0,at-240),at),right=state.body.slice(at,at+240);
+        cutPreview={id:record.id,articleId:state.id,baseBody:state.body,from:at,to:at,before:left+right,after:left+record.text+right};editorialDesk.render();return true;
+      } else if(name==="cutRestoreApply") {
+        record=ed.cuts.find(function(n){return n.id===payload.id;});
+        if(!record || !cutPreview || cutPreview.id!==record.id || cutPreview.articleId!==state.id)throw new Error("Preview an insertion first.");
+        if(!editCanonical(cutPreview.from,cutPreview.from,record.text,cutPreview.baseBody))return false;
+        cutPreview=null;
+      } else if(name==="checkpointSave") {
+        if(!payload.name || !payload.name.trim())throw new Error("Name this checkpoint first.");
+        ed.checkpoints.push(Engine.edCheckpoint(state,payload.name,articleId(),now));
+      } else if(name==="checkpointRestore") {
+        record=ed.checkpoints.find(function(n){return n.id===payload.id;});if(!record)return false;
+        transitioning=true;setWorkspaceBusy(true);clearTimeout(saveTimer);
+        try {
+          ed.checkpoints.push(Engine.edCheckpoint(state,"Before restoring “"+record.name+"”",articleId(),now));editorialChanged();clearTimeout(saveTimer);
+          if(!prefs.privateSession && !await explicitArticleSave()){editorialDesk.status("The current version could not be saved. Restoration stopped; your draft is unchanged.");return false;}
+          var restored=Engine.edRestoreCheckpoint(state,record);restored.updatedAt=now;state=restored;
+          loadDocIntoUI();dirty=true;runAnalysis();
+          if(prefs.privateSession)setSaveState("Private checkpoint restored — temporary");
+          else if(!await explicitArticleSave())showStorageNotice("Restored draft is unsaved. The saved pre-restore checkpoint is retained. Export the complete working copy.","article");
+          return true;
+        } finally {transitioning=false;setWorkspaceBusy(false);if(editorialDesk)editorialDesk.render();}
+      } else if(name==="alternativeStart" || name==="alternativeRetarget") {
+        anchor=selectedAnchor();var replacement=name==="alternativeRetarget" && ed.alternative ? ed.alternative.replacement:"";
+        ed.alternative=newRecord({articleId:state.id,baseTitle:state.title,baseBody:state.body,from:anchor.from,to:anchor.to,original:anchor.exactText,replacement:replacement,status:"draft"});
+      } else if(name==="alternativeSave") {
+        if(!ed.alternative)return false;ed.alternative.replacement=payload.text;ed.alternative.updatedAt=now;
+      } else if(name==="alternativeClose") ed.alternative=null;
+      else if(name==="alternativeApply") {
+        record=ed.alternative;if(!record || Engine.edAlternativeStale(state))throw new Error("This experiment is stale. Select a passage and retarget it before applying.");
+        if(!editCanonical(record.from,record.to,record.replacement,record.baseBody))return false;
+        record.status="applied";record.updatedAt=now;
+      } else return false;
+      Engine.edValidate(ed);editorialChanged();
+      if(["keepDelete","preserveSave","preserveDelete","reattach"].includes(name) && lastAnalysis){renderIssues(lastAnalysis);renderBackdrop(editor.value,lastAnalysis);}
+      if(["noteSave","preserveSave","nextStep","cutSave","cutRestoreApply","alternativeApply"].includes(name))editorialDesk.close({force:true});
+      else editorialDesk.render();
+      return true;
+    } catch(e){if(editorialDesk)editorialDesk.status(e.message || "The operation could not complete. Your material is retained.");return false;}
+  }
+  if(window.BluntedEditorialUI && Engine.edEnsure) {
+    editorialDesk=window.BluntedEditorialUI({read:function(){return {article:state,editorial:editorialProblem(state)?Engine.edEmpty():Engine.edEnsure(state),blocked:editorialProblem(state),saved:!dirty,privateSession:prefs.privateSession,autosave:prefs.autosave,selection:deskSelection||{from:0,to:0},busy:transitioning||closePending||composing,alternativeStale:!editorialProblem(state)&&Engine.edAlternativeStale(state),checkpointSavedIds:savedCheckpoints[state.id]||[],cutPreview:cutPreview};},action:editorialAction,onClose:restoreDeskPosition});
+    $("openEditorial").addEventListener("click",function(){if(transitioning||closePending||composing)return;deskSelection=deskPosition();cutPreview=null;$("moreMenu").open=false;editorialDesk.open();});
+  }
+  async function exportWorkingCopy() {
+    if(!Engine.edWorkingCopy)return;
+    var envelope;
+    if(editorialProblem(state)) envelope={app:"blunted-article-recovery",version:1,reason:editorialProblem(state),article:JSON.parse(JSON.stringify(state)),originalArticle:editorialSources[state.id]||state};
+    else envelope=Engine.edWorkingCopy(state);
+    var data=JSON.stringify(envelope,null,2),name=(state.title||"Untitled").replace(/[^\p{L}\p{N}._ -]/gu,"_")+".blunted.json";
+    try {
+      if(tauri()&&tauri().saveFile) {var exported=await tauri().saveFile(name,data);if(exported===false){copyNote.textContent="Complete working copy export cancelled.";return;}}
+      else {var url=URL.createObjectURL(new Blob([data],{type:"application/json"})),link=document.createElement("a");link.href=url;link.download=name;link.click();setTimeout(function(){URL.revokeObjectURL(url);},1000);}
+      copyNote.textContent="Complete working copy export includes private notes, cuts, checkpoints, and alternatives.";
+    } catch(e){copyNote.textContent="Export failed. Your working material is still here.";}
+  }
+  if($("exportWorkingCopy"))$("exportWorkingCopy").addEventListener("click",exportWorkingCopy);
+  if($("importWorkingCopy"))$("importWorkingCopy").addEventListener("click",function(){if(!transitioning&&!closePending)$("workingCopyPick").click();});
+  if($("workingCopyPick"))$("workingCopyPick").addEventListener("change",function(e){
+    var file=e.target.files&&e.target.files[0];if(!file||transitioning||closePending)return;
+    var epoch=persistenceEpoch,reader=new FileReader();
+    reader.onload=async function(){
+      if(epoch!==persistenceEpoch||transitioning||closePending)return;
+      var incoming;try{incoming=Engine.edImportWorkingCopy(JSON.parse(String(reader.result)),articleId());}catch(err){copyNote.textContent=err.message+" Nothing changed.";return;}
+      transitioning=true;setWorkspaceBusy(true);
+      try{
+        if(!await leaveArticle())return;
+        if(tauri()&&tauri().library&&!prefs.privateSession){if(!await saveLibraryArticle(incoming))return;}
+        state=incoming;loadDocIntoUI();dirty=true;setReview("write");runAnalysis();
+        if(!prefs.privateSession){if(tauri()&&tauri().library){dirty=false;acknowledgeEditorial(state);}else await explicitArticleSave();}
+        copyNote.textContent=prefs.privateSession?"Working copy imported temporarily in this private session.":dirty?"Imported working copy is unsaved. Export remains available.":"Working copy imported as a separate article.";
+      }finally{transitioning=false;setWorkspaceBusy(false);}
+    };
+    reader.onerror=function(){copyNote.textContent="Working copy could not be read. Nothing changed.";};
+    reader.readAsText(file);e.target.value="";
+  });
+
   // ---------- article workspace ----------
   function cleanArticle(doc) {
     var out = Object.assign(freshDoc(), doc);
-    out.title = typeof out.title === "string" ? out.title.slice(0,120) : "";
+    out.title = typeof out.title === "string" ? out.title : "";
+    if (editorialProblem(out) && !editorialSources[out.id]) editorialSources[out.id] = JSON.parse(JSON.stringify(doc));
     ["ignoredTerms", "personalWords", "ignoredRuleIds", "dismissedNotes"].forEach(function (key) { out[key] = Array.isArray(out[key]) ? out[key].filter(function (v) { return typeof v === "string"; }) : []; });
     out.ruleOverrides = sanitizeOverrides(out.ruleOverrides);
     out.createdAt = typeof out.createdAt === "string" ? out.createdAt : new Date().toISOString();
@@ -1461,12 +1705,14 @@
     if (!list.length) { var empty = document.createElement("li"); empty.textContent = trash ? "Trash is empty." : "No matching articles. Create one to start writing."; box.appendChild(empty); }
   }
   async function saveLibraryArticle(doc) {
-    if (!libraryReady || loadFailed) return false;
+    if (!libraryReady || loadFailed || editorialProblem(doc)) return false;
     if (prefs.privateSession) { $("libraryStatus").textContent = "Leave private session before changing the saved library."; return false; }
-    var payload = JSON.parse(JSON.stringify(doc));
-    var job = saveQueue.then(function () { return tauri().saveDoc({ doc: payload, prefs: JSON.parse(JSON.stringify(prefs)) }); }).then(function (result) {
+    var payload = JSON.parse(JSON.stringify(doc)), savedPrefs=presentationPrefs(), saveEpoch=persistenceEpoch;
+    var job = saveQueue.then(function () { if(prefs.privateSession || saveEpoch!==persistenceEpoch)return {skipped:true}; return tauri().saveDoc({ doc: payload, prefs: savedPrefs }); }).then(function (result) {
+      if(result && result.skipped)return false;
       if (result && result.preferencesSaved === false) showStorageNotice("Your article was saved, but preferences could not be saved.", "preferences");
       else clearStorageNotice("preferences");
+      acknowledgeEditorial(payload);
       var index = articles.findIndex(function (a) { return a.id === payload.id; });
       if (index < 0) articles.push(payload); else articles[index] = payload;
       return true;
@@ -1475,12 +1721,14 @@
     return job;
   }
   async function leaveArticle() {
+    if(composing){copyNote.textContent="Finish composing this passage before switching articles.";return false;}
+    if (editorialDesk && editorialDesk.hasUnsaved() && !editorialDesk.close()) return false;
     rememberWorkspace();clearTimeout(saveTimer);await saveQueue;if(!dirty) return true;
     if(prefs.autosave && !prefs.privateSession && await store.save()){
       if(!dirty) return true;copyNote.textContent="The article changed while saving. Stay here until the latest changes are saved.";return false;
     }
     var choice=await chooseLeave(prefs.privateSession?"This private writing has not been saved. Export it from More before discarding if you want a copy.":"Your latest changes have not been saved. You can keep working, save, or discard this working copy.");
-    if(choice==="save") {var enabled=prefs.autosave;prefs.autosave=true;var saved=await store.save();prefs.autosave=enabled;schedulePrefs();return !!saved && !dirty;}
+    if(choice==="save") {var saved=await explicitArticleSave();return !!saved && !dirty;}
     if(choice==="discard"){dirty=false;return true;}return false;
   }
   async function switchArticle(id) {
@@ -1490,7 +1738,7 @@
       if (!await leaveArticle()) return;
       var next = articles.find(function (a) { return a.id === id && !a.trashedAt; });
       if (!next) return;
-      state = JSON.parse(JSON.stringify(next)); loadDocIntoUI(); setReview("write"); restoreWorkspace(); runAnalysis(); closePanel("workspaceDialog"); if(previewOpen) $("readingPreview").focus(); else editor.focus();
+      state = JSON.parse(JSON.stringify(next)); acknowledgeEditorial(state); loadDocIntoUI(); setReview("write",false); restoreWorkspace(); runAnalysis(); closePanel("workspaceDialog"); if(previewOpen) $("readingPreview").focus(); else editor.focus();
       srStatus.textContent = "Opened " + (state.title || "Untitled");
     } finally { transitioning = false; setWorkspaceBusy(false); }
   }
@@ -1501,7 +1749,7 @@
       if (!await leaveArticle()) return;
       var next = freshDoc();
       if (!prefs.privateSession && !await saveLibraryArticle(next)) return;
-      state = next; loadDocIntoUI(); setReview("write"); restoreWorkspace(); runAnalysis(); renderLibrary(); closePanel("workspaceDialog"); $("docTitle").focus();
+      state = next; loadDocIntoUI(); setReview("write",false); restoreWorkspace(); runAnalysis(); renderLibrary(); closePanel("workspaceDialog"); $("docTitle").focus();
     } finally { transitioning = false; setWorkspaceBusy(false); }
   }
   $("librarySearch").addEventListener("input", renderLibrary);
@@ -1512,7 +1760,7 @@
     $("importStatus").textContent = "";
     if (!await leaveArticle()) return;
     await saveQueue;
-    var data = JSON.stringify({ app: "blunted-library", version: 1, exportedAt: new Date().toISOString(), articles: articles, settings: { prefs: prefs } }, null, 2);
+    var data = JSON.stringify({ app: "blunted-library", version: 2, exportedAt: new Date().toISOString(), articles: articles, settings: { prefs: presentationPrefs() } }, null, 2);
     try {
       var ok = await tauri().saveFile("blunted-library.json", data);
       $("libraryStatus").textContent = ok ? "Library backup saved, including trash and settings." : "Backup cancelled.";
@@ -1554,14 +1802,14 @@
         var doc = cleanArticle(JSON.parse(JSON.stringify(incoming)));
         if (articles.some(function (a) { return a.id === doc.id; })) {
           if (conflict === "skip") { skipped++; continue; }
-          doc.id = articleId(); doc.title += " (imported copy)";
+          doc = Engine.edImportWorkingCopy({app:"blunted-article",version:1,article:doc},articleId());
         }
         if (!await saveLibraryArticle(doc)) { region.textContent = "Import interrupted: " + count + " articles imported; " + skipped + " skipped. Saving failed. Existing articles were kept. Current preferences retained."; return; }
         count++;
       }
       var restoredSettings = false;
       if (restoreSettings && backup.settings && backup.settings.prefs) {
-        var nextPrefs = sanitizePrefs(backup.settings.prefs);
+        var nextPrefs = sanitizePrefs(backup.settings.prefs);nextPrefs.privateSession=prefs.privateSession;reviewSettingKeys.forEach(function(k){nextPrefs[k]=prefs[k];});
         try { await queueNativePreferences(nextPrefs); prefs = nextPrefs; applyPrefs(); setReview(prefs.review); restoredSettings = true; }
         catch (e) { region.textContent = count + " articles imported; " + skipped + " skipped. Preferences could not be saved. Current preferences retained."; return; }
       }
@@ -1597,7 +1845,7 @@
   }
   function renderReading(target){
     target.textContent="";var blocks=Engine.articleBlocks?Engine.articleBlocks(editor.value):[];
-    if(state.title && !(blocks[0] && blocks[0].type==="heading" && blocks[0].level===1 && blocks[0].text===state.title)){var title=document.createElement("h1");title.textContent=state.title;title.dataset.from="0";target.appendChild(title);}
+    if(prefs.exportHeadline !== false && state.title && !(blocks[0] && blocks[0].type==="heading" && blocks[0].level===1 && blocks[0].text===state.title)){var title=document.createElement("h1");title.textContent=state.title;title.dataset.from="0";target.appendChild(title);}
     var list=null,listType=null,expected=null;
     blocks.forEach(function(b){
       var node;
@@ -1623,7 +1871,7 @@
   }
   var readEntryAnchor=0;
   $("viewPreview").addEventListener("click",function(){
-    if(previewOpen) return;rememberWorkspace();readEntryAnchor=editor.selectionStart||0;renderReading($("readingPreview"));previewOpen=true;$("readingPreview").hidden=false;editorWrap.hidden=true;document.body.dataset.preview="true";$("reviewInspector").hidden=true;
+    if(previewOpen) return;rememberWorkspace();readEntryAnchor=editor.selectionStart||0;renderReading($("readingPreview"));previewOpen=true;srStatus.textContent="";$("readingPreview").hidden=false;editorWrap.hidden=true;document.body.dataset.preview="true";$("reviewInspector").hidden=true;
     $("viewPreview").setAttribute("aria-pressed","true");$("viewWrite").setAttribute("aria-pressed","false");$("viewReview").setAttribute("aria-pressed","false");$("moreMenu").open=false;$("readingPreview").focus();if(readEntryAnchor) scrollReadingTo(readEntryAnchor);readEntryAnchor=readingAnchor();rememberWorkspace();
   });
 
@@ -1749,12 +1997,12 @@
     if(value.positions && typeof value.positions==="object") Object.keys(value.positions).slice(-1000).forEach(function(id){
       if(!/^[a-zA-Z0-9-]{1,100}$/.test(id)) return;var p=value.positions[id];if(!p || typeof p!=="object") return;
       var next={};["start","end","scroll","page","anchor","reviewFrom"].forEach(function(k){if(Number.isFinite(p[k]) && p[k]>=0) next[k]=Math.min(p[k],100000000);});
-      next.reading=p.reading===true;next.reviewer=p.reviewer==="structure"?"structure":"clarity";out.positions[id]=next;
+      next.reading=p.reading===true;next.review=p.review==="review"?"review":"write";next.reviewer=["structure","proofread"].includes(p.reviewer)?p.reviewer:"clarity";out.positions[id]=next;
     });return out;
   }
   function queueNativePreferences(value) {
-    var snapshot = JSON.parse(JSON.stringify(value));
-    var job = saveQueue.then(function () { return tauri().savePrefs(snapshot); });
+    var snapshot = presentationPrefs(value),epoch=persistenceEpoch;
+    var job = saveQueue.then(function () { if(prefs.privateSession||epoch!==persistenceEpoch)return; return tauri().savePrefs(snapshot); });
     saveQueue = job.then(function () {}, function () {});
     return job;
   }
@@ -1779,8 +2027,8 @@
     }
     clearTimeout(prefsTimer);prefsTimer=setTimeout(function(){
       if (prefs.privateSession || clearing || importing || closePending || epoch !== persistenceEpoch) return;
-      if(tauri() && tauri().savePrefs){ var job=saveQueue.then(function(){if (prefs.privateSession) return; return tauri().savePrefs(JSON.parse(JSON.stringify(prefs)));}).then(saved,failed);saveQueue=job; }
-      else {try{localStorage.setItem(LS_PREFS,JSON.stringify(prefs));saved();}catch(e){failed();}}
+      if(tauri() && tauri().savePrefs){ var job=saveQueue.then(function(){if (prefs.privateSession) return; return tauri().savePrefs(presentationPrefs());}).then(saved,failed);saveQueue=job; }
+      else {try{localStorage.setItem(LS_PREFS,JSON.stringify(presentationPrefs()));saved();}catch(e){failed();}}
     },200);
   }
   function readingAnchor(){
@@ -1791,11 +2039,11 @@
   function rememberWorkspace(){
     if(initializing || !state || prefs.privateSession || clearing || importing) return;
     prefs.workspace=sanitizeWorkspace(prefs.workspace);prefs.workspace.activeId=state.id;
-    prefs.workspace.positions[state.id]={start:editor.selectionStart||0,end:editor.selectionEnd||0,scroll:editor.scrollTop||0,page:window.scrollY||0,anchor:previewOpen?readingAnchor():editor.selectionStart||0,reading:previewOpen,reviewer:reviewer,reviewFrom:activeNote?activeNote.from:editor.selectionStart||0};schedulePrefs();
+    prefs.workspace.positions[state.id]={start:editor.selectionStart||0,end:editor.selectionEnd||0,scroll:editor.scrollTop||0,page:window.scrollY||0,anchor:previewOpen?readingAnchor():editor.selectionStart||0,reading:previewOpen,review:prefs.review,reviewer:reviewer,reviewFrom:activeNote?activeNote.from:editor.selectionStart||0};schedulePrefs();
   }
   function restoreWorkspace(){
     var p=prefs.workspace && prefs.workspace.positions[state.id];
-    if(p){editor.setSelectionRange(Math.min(p.start||0,editor.value.length),Math.min(p.end||p.start||0,editor.value.length));editor.scrollTop=p.scroll||0;reviewer=p.reviewer||"clarity";$("reviewerSel").value=reviewer;activeNote={from:p.reviewFrom||p.start||0,ruleId:"",exactText:""};if(window.scrollTo) window.scrollTo(0,p.page||0);}
+    if(p){prefs.review=p.review||"write";document.body.dataset.review=prefs.review;$("reviewInspector").hidden=prefs.review!=="review";$("viewWrite").setAttribute("aria-pressed",prefs.review==="write"?"true":"false");$("viewReview").setAttribute("aria-pressed",prefs.review==="review"?"true":"false");editor.setSelectionRange(Math.min(p.start||0,editor.value.length),Math.min(p.end||p.start||0,editor.value.length));editor.scrollTop=p.scroll||0;reviewer=p.reviewer||"clarity";$("reviewerSel").value=reviewer;activeNote={from:p.reviewFrom||p.start||0,ruleId:"",exactText:""};if(window.scrollTo) window.scrollTo(0,p.page||0);}
     else {editor.setSelectionRange(0,0);editor.scrollTop=0;reviewer="clarity";$("reviewerSel").value=reviewer;activeNote=null;}
     prefs.workspace=sanitizeWorkspace(prefs.workspace);prefs.workspace.activeId=state.id;syncScroll();
     if(p && p.reading){editor.setSelectionRange(Math.min(p.anchor||0,editor.value.length),Math.min(p.anchor||0,editor.value.length));$("viewPreview").click();scrollReadingTo(p.anchor||0);}
@@ -1866,6 +2114,9 @@
         if (!Array.isArray(state.ignoredRuleIds)) state.ignoredRuleIds = [];
       });
     }
+    if(loaded && loaded.doc)acknowledgeEditorial(state);
+    startupStep(prepareEditorial);
+    startupStep(loadReviewSettings);
     startupStep(applyPrefs);
     // Keep the editor's default font available even if an unrelated
     // preference control fails while applying saved preferences.
@@ -1874,7 +2125,8 @@
     });
     startupStep(function () { setReview(prefs.review === "review" ? "review" : "write"); });
     startupStep(function () {
-      editor.value = state.body || "";
+      canonicalUndo=[state.body];canonicalUndoIndex=0;pendingCanonicalEdit=null;
+      editor.value = displayText(state.body || "");
       $("docTitle").value = state.title || "";
       $("ignoredTerms").value = state.ignoredTerms.join(", ");
       $("personalWords").value = state.personalWords.join(", ");
@@ -1896,6 +2148,7 @@
     }
     else if (prefs.privateSession) setSaveState("Private session — not saved");
     else setSaveState(loaded && loaded.doc ? "Saved" : "Ready");
+    if(editorialProblem(state))setSaveState("Saving blocked — export the complete working copy. "+editorialProblem(state));
     startupStep(restoreWorkspace);
     initializing=false;
     schedulePrefs();

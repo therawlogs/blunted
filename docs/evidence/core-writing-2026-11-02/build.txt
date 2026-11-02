@@ -1,0 +1,10 @@
+
+> blunted@1.2.1 build
+> node scripts/build.mjs
+
+blunted: wrote /Users/praveen/Documents/Products/blunted/dist/index.html (27837741 bytes)
+
+> blunted@1.2.1 bundle:tauri
+> node scripts/bundle-tauri.mjs
+
+bundle-tauri: wrote src-tauri/frontend/index.html + tauri-adapter.js

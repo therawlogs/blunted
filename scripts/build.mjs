@@ -12,6 +12,8 @@ const outPath = resolve(root, outArg !== -1 ? process.argv[outArg + 1] : "dist/i
 
 const ENGINE_FILES = [
   "src/writer/article.js",
+  "src/writer/editorial.js",
+  "src/writer/text-state.js",
   "src/engine/version.js",
   "src/engine/graphemes.js",
   "src/engine/markdown.js",
@@ -22,6 +24,7 @@ const ENGINE_FILES = [
   "src/engine/config.js",
   "src/engine/rules/helpers.js",
   "src/engine/rules/passive.js",
+  "src/engine/rules/sentences.js",
   "src/engine/rules/adverbs.js",
   "src/engine/rules/wordlists.js",
   "src/engine/analyze.js",
@@ -51,7 +54,7 @@ for (const sym of ["function analyze(", "function scanDocument(", "function ari(
   if (!bundle.includes(sym)) throw new Error(`engine bundle missing ${sym}`);
 }
 
-const mainEngine = `window.BluntedEngine = (function () {\n${bundle}\nreturn { analyze: analyze, articleBlocks: articleBlocks, exportArticle: exportArticle, structureReport: structureReport, correctionForIssue: correctionForIssue, dismissalKey: dismissalKey, validateLibraryBackup: validateLibraryBackup, MODES: MODES, getMode: getMode, ENGINE_VERSION: ENGINE_VERSION, CONFIG_VERSION: CONFIG_VERSION };\n})();`;
+const mainEngine = `window.BluntedEngine = (function () {\n${bundle}\nreturn { tsDisplay: tsDisplay, tsSourceOffset: tsSourceOffset, tsDisplayOffset: tsDisplayOffset, tsAcceptInput: tsAcceptInput, edClone: edClone, edEmpty: edEmpty, edValidate: edValidate, edValidateArticle: edValidateArticle, edEnsure: edEnsure, edAnchor: edAnchor, edRemap: edRemap, edReconcile: edReconcile, edAlternativeStale: edAlternativeStale, edCheckpoint: edCheckpoint, edRestoreCheckpoint: edRestoreCheckpoint, edWorkingCopy: edWorkingCopy, edImportWorkingCopy: edImportWorkingCopy, analyze: analyze, articleBlocks: articleBlocks, exportArticle: exportArticle, structureReport: structureReport, correctionForIssue: correctionForIssue, dismissalKey: dismissalKey, validateLibraryBackup: validateLibraryBackup, MODES: MODES, getMode: getMode, ENGINE_VERSION: ENGINE_VERSION, CONFIG_VERSION: CONFIG_VERSION };\n})();`;
 
 const workerBoot = `\nonmessage = function (e) {\n  try {\n    var r = analyze(e.data || {});
     r.structure = structureReport((e.data || {}).text || "", r.config.paragraphWords, !!(e.data || {}).title);\n    postMessage({ ok: true, rev: (e.data || {}).textRevision, result: r });\n  } catch (err) {\n    postMessage({ ok: false, rev: (e.data || {}).textRevision, error: String((err && err.message) || err) });\n  }\n};\n`;
@@ -65,7 +68,7 @@ const proofreaderSrc = buildSync({
 if (!proofreaderSrc.includes('data:application/wasm;base64,')) throw new Error('Offline proofreading binary is missing');
 const proofreaderClient = load('src/proofreader/client.js');
 const css = load("src/ui/styles.css");
-const appJs = load("src/ui/app.js");
+const appJs = load("src/ui/editorial.js") + "\n" + load("src/ui/app.js");
 let shell = load("src/ui/shell.html");
 
 if (css.includes("@import") || /url\(\s*http/i.test(css)) throw new Error("CSS must not reference remote assets");
@@ -84,6 +87,7 @@ shell = shell.replace(
   "<!--BLUNTED:WORKER-->",
   `<script>window.BluntedWorkerSrc = ${JSON.stringify(workerSrc)};</script>`
 );
+shell = shell.replace("<!--BLUNTED:EDITORIAL-->", "");
 shell = shell.replace("<!--BLUNTED:APP-->", `<script>\n${appJs}\n</script>`);
 shell = shell.replace("<!--BLUNTED:PROOFREADER-->", `<script>window.BluntedProofreaderSrc = ${JSON.stringify(proofreaderSrc)};\n${proofreaderClient}\n</script>`);
 shell = shell.replace("<!--BLUNTED:NOTICES-->", ('Harper 3.0.0 — Harper contributors (Apache-2.0).\nhttps://github.com/Automattic/harper\nSource: npm harper.js 3.0.0. Bundled with esbuild for browsers; no server components.\n\n' + load('licenses/Harper-APACHE-2.0.txt')).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
