@@ -1,6 +1,6 @@
 # blunted website
 
-Static marketing/download site. The publishable files are `public/index.html`, `public/release-v2.html`, `public/icon.png` and the verified macOS DMG under `public/downloads/`. It does not bundle the editor, user data, Rust, Harper/WASM, or build desktop installers. The Mac installer is a prebuilt release artifact served directly by the website. The 228 MB offline Windows installer exceeds the Vercel Hobby static-file limit, so its button links to the public `blunted-releases` Vercel Blob store. The Blob URL returns an attachment directly. Neither visitor download depends on access to the private GitHub repo.
+Static marketing/download site. The publishable files are in `public/`, including the homepage, styles, scripts, release notes, imagery, and verified macOS DMGs under `public/downloads/`. It does not bundle the editor, user data, Rust, Harper/WASM, or build desktop installers. The Mac installer is a prebuilt release artifact served directly by the website. The 228 MB offline Windows installer exceeds the Vercel Hobby static-file limit, so its button links to the public Google Drive download. Google may display an executable-file warning; choose “Download anyway” to continue. Neither visitor download depends on access to the private GitHub repo.
 
 ## Vercel
 
@@ -22,7 +22,7 @@ python3 -m http.server 4173 --directory website/public
 
 Visit http://localhost:4173. No install/build step is required. This is a static HTML site, so opening an HTML file also works if asset URLs are served from the site root.
 
-The preview illustration is labelled illustrative; its Apply label is not an interactive editor. When releasing a new desktop version, update all version labels and asset URLs in `public/index.html` together and verify each asset against the published release.
+The homepage includes an illustrative writing desk and a screenshot of the app; neither is an interactive editor. When releasing a new desktop version, update all version labels and asset URLs in `public/index.html` together and verify each asset against the published release.
 
 ## Automatic deployments
 
@@ -32,4 +32,4 @@ The project Ignored Build Step is `git diff --quiet HEAD^ HEAD -- .`, executed i
 
 Desktop Mac/Windows builds remain separate GitHub Actions workflows triggered by version tags or manual dispatch; Vercel does not run Cargo, Tauri or the root npm build. Root JavaScript CI still runs normally.
 
-The v2.0 Mac button serves `blunted_2.0.0_aarch64.dmg` as an attachment. Its SHA-256 is `0b483c84cba53e8010e7f95714e45adf9b7b9494b2dbfabefd339139030695f1`. The Windows Blob URL serves `blunted_2.0.0_x64-setup.exe` as an attachment with 228,571,764 bytes. A complete anonymous download matched the EXE's CI SHA-256, `83e19eddd46f47bef5d6547c24ba37b0aa0a857b8b3fbd873949a84f07a5d668`. The release-status page discloses pending native and human acceptance.
+The v2.0 Mac button serves `blunted_2.0.0_aarch64.dmg` as an attachment. Its SHA-256 is `0b483c84cba53e8010e7f95714e45adf9b7b9494b2dbfabefd339139030695f1`. The Windows installer has a recorded CI SHA-256 of `83e19eddd46f47bef5d6547c24ba37b0aa0a857b8b3fbd873949a84f07a5d668`. The release-status page discloses pending native and human acceptance.
