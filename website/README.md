@@ -22,6 +22,8 @@ python3 -m http.server 4173 --directory website/public
 
 Visit http://localhost:4173. No install/build step is required. This is a static HTML site, so opening an HTML file also works if asset URLs are served from the site root.
 
+The Write, Review and Keep descriptions live in `public/index.html`. Each experience link targets a readable section. `public/site.js` enhances those links into keyboard-operated tabs. From the repository root, `npm test` covers the HTML fallback, tab navigation and page freshness alongside the app tests.
+
 The homepage includes an illustrative writing desk and a screenshot of the app; neither is an interactive editor. When releasing a new desktop version, update all version labels and asset URLs in `public/index.html` together and verify each asset against the published release.
 
 ## Automatic deployments

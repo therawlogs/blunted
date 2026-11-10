@@ -5,20 +5,61 @@
   menu.addEventListener('click', () => { const opening = menu.getAttribute('aria-expanded') !== 'true'; menu.setAttribute('aria-expanded', String(opening)); mobile.hidden = !opening; });
   mobile.addEventListener('click', event => { if (event.target.closest('a')) closeMenu(); });
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && !mobile.hidden) { closeMenu(); menu.focus(); } });
-  const items = {
-    write: ['01 / THE FIRST DRAFT', 'A PLACE TO BEGIN', 'Begin anywhere.', 'A quiet writing space lets your thoughts arrive in their own time. Start rough, follow the thread, and find out what you mean.', 'A thought becomes a sentence.', '01 — 03'],
-    review: ['02 / THE SECOND LOOK', 'A LITTLE PERSPECTIVE', 'A choice, not a command.', 'Explore optional spelling, grammar, clarity and structure suggestions. Preview each change and decide what belongs in your work.', 'Original → Proposed → Your call.', '02 — 03'],
-    keep: ['03 / THE WORK AROUND THE WORK', 'SPACE TO RETURN TO', 'Keep the possibilities.', 'Private notes and saved cuts give the thoughts around your draft a place to live, ready for you when you need them.', 'Notes, cuts, and ideas worth keeping.', '03 — 03']
-  };
-  const tabs = [...document.querySelectorAll('.feature')];
-  function select(tab, focus = false) {
-    const data = items[tab.dataset.feature];
-    tabs.forEach(item => { const selected = item === tab; item.classList.toggle('active', selected); item.setAttribute('aria-selected', String(selected)); item.tabIndex = selected ? 0 : -1; });
-    document.querySelector('#feature-panel').setAttribute('aria-labelledby', tab.id);
-    ['panel-kicker','panel-label','panel-title','panel-copy','panel-count'].forEach((id, i) => { document.getElementById(id).textContent = data[[0,1,2,3,5][i]]; });
-    document.querySelector('#panel-visual span').textContent = data[4];
-    if (focus) tab.focus();
+  function enableFeatureTabs(list) {
+    const tabs = [...list.querySelectorAll('.feature')];
+    const panels = tabs.map(tab => document.getElementById(tab.hash.slice(1)));
+    if (!tabs.length || panels.some(panel => !panel)) return;
+
+    function select(index) {
+      tabs.forEach((tab, i) => {
+        const selected = i === index;
+        tab.setAttribute('aria-selected', String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+        panels[i].hidden = !selected;
+      });
+    }
+
+    list.setAttribute('role', 'tablist');
+    list.setAttribute('aria-orientation', 'vertical');
+    tabs.forEach((tab, index) => {
+      const panel = panels[index];
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-controls', panel.id);
+      panel.setAttribute('role', 'tabpanel');
+      panel.tabIndex = 0;
+
+      tab.addEventListener('click', event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        select(index);
+      });
+      tab.addEventListener('keydown', event => {
+        let next;
+        switch (event.key) {
+          case 'ArrowDown': case 'ArrowRight': next = (index + 1) % tabs.length; break;
+          case 'ArrowUp': case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break;
+          case 'Home': next = 0; break;
+          case 'End': next = tabs.length - 1; break;
+          case ' ': next = index; break;
+          default: return;
+        }
+        event.preventDefault();
+        select(next);
+        tabs[next].focus();
+      });
+    });
+
+    const linkedPanel = () => tabs.findIndex(tab => tab.hash === location.hash);
+    select(Math.max(0, linkedPanel()));
+    window.addEventListener('hashchange', () => {
+      const index = linkedPanel();
+      if (index < 0) return;
+      select(index);
+      panels[index].scrollIntoView();
+    });
   }
-  tabs.forEach((tab, index) => { tab.addEventListener('click', () => select(tab)); tab.addEventListener('keydown', event => { let next; if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = (index + 1) % tabs.length; if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length; if (event.key === 'Home') next = 0; if (event.key === 'End') next = tabs.length - 1; if (next !== undefined) { event.preventDefault(); select(tabs[next], true); } }); });
+
+  const features = document.querySelector('.feature-list');
+  if (features) enableFeatureTabs(features);
   if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) { document.documentElement.classList.add('js-motion'); const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { entry.target.classList.add('visible'); observer.unobserve(entry.target); } }), { threshold: .08 }); document.querySelectorAll('.reveal').forEach(element => observer.observe(element)); }
 })();
