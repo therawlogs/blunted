@@ -10,36 +10,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outArg = process.argv.indexOf("--out");
 const outPath = resolve(root, outArg !== -1 ? process.argv[outArg + 1] : "dist/index.html");
 
-const ENGINE_FILES = [
-  "src/writer/article.js",
-  "src/writer/editorial.js",
-  "src/writer/text-state.js",
-  "src/engine/version.js",
-  "src/engine/graphemes.js",
-  "src/engine/markdown.js",
-  "src/engine/syllables.js",
-  "src/engine/tokenizer.js",
-  "src/engine/segmenter.js",
-  "src/engine/readability.js",
-  "src/engine/config.js",
-  "src/engine/rules/helpers.js",
-  "src/engine/rules/passive.js",
-  "src/engine/rules/sentences.js",
-  "src/engine/rules/adverbs.js",
-  "src/engine/rules/wordlists.js",
-  "src/engine/analyze.js",
-];
-
 function load(p) {
   return readFileSync(resolve(root, p), "utf8");
-}
-
-function stripModule(src) {
-  return src
-    .split("\n")
-    .filter((line) => !/^\s*import\s+.+\s+from\s+["'].+["'];?\s*$/.test(line))
-    .join("\n")
-    .replace(/^(\s*)export\s+/gm, "$1");
 }
 
 function safeInline(js) {
@@ -47,17 +19,35 @@ function safeInline(js) {
   return js;
 }
 
-const bundle = ENGINE_FILES.map((f) => `/* --- ${f} --- */\n` + stripModule(load(f))).join("\n\n");
+const ENGINE_ENTRY = `
+export { articleBlocks, structureReport, correctionForIssue, dismissalKey, validateLibraryBackup, exportArticle } from "./src/writer/article.js";
+export { edClone, edEmpty, edValidate, edValidateArticle, edEnsure, edAnchor, edRemap, edReconcile, edAlternativeStale, edCheckpoint, edRestoreCheckpoint, edWorkingCopy, edImportWorkingCopy } from "./src/writer/editorial.js";
+export { tsDisplay, tsSourceOffset, tsDisplayOffset, tsAcceptInput } from "./src/writer/text-state.js";
+export { ENGINE_VERSION, CONFIG_VERSION } from "./src/engine/version.js";
+export { MODES, getMode } from "./src/engine/config.js";
+export { analyze } from "./src/engine/analyze.js";
+`;
+
+const bundle = buildSync({
+  stdin: { contents: ENGINE_ENTRY, resolveDir: root, sourcefile: "engine-entry.js" },
+  bundle: true,
+  write: false,
+  format: "iife",
+  globalName: "BluntedEngine",
+  platform: "browser",
+  target: "es2020",
+  charset: "utf8",
+  legalComments: "none",
+}).outputFiles[0].text;
 
 // sanity: required symbols exist
 for (const sym of ["function analyze(", "function scanDocument(", "function ari(", "MODES"]) {
   if (!bundle.includes(sym)) throw new Error(`engine bundle missing ${sym}`);
 }
 
-const mainEngine = `window.BluntedEngine = (function () {\n${bundle}\nreturn { tsDisplay: tsDisplay, tsSourceOffset: tsSourceOffset, tsDisplayOffset: tsDisplayOffset, tsAcceptInput: tsAcceptInput, edClone: edClone, edEmpty: edEmpty, edValidate: edValidate, edValidateArticle: edValidateArticle, edEnsure: edEnsure, edAnchor: edAnchor, edRemap: edRemap, edReconcile: edReconcile, edAlternativeStale: edAlternativeStale, edCheckpoint: edCheckpoint, edRestoreCheckpoint: edRestoreCheckpoint, edWorkingCopy: edWorkingCopy, edImportWorkingCopy: edImportWorkingCopy, analyze: analyze, articleBlocks: articleBlocks, exportArticle: exportArticle, structureReport: structureReport, correctionForIssue: correctionForIssue, dismissalKey: dismissalKey, validateLibraryBackup: validateLibraryBackup, MODES: MODES, getMode: getMode, ENGINE_VERSION: ENGINE_VERSION, CONFIG_VERSION: CONFIG_VERSION };\n})();`;
+const mainEngine = `${bundle}\nwindow.BluntedEngine = BluntedEngine;`;
 
-const workerBoot = `\nonmessage = function (e) {\n  try {\n    var r = analyze(e.data || {});
-    r.structure = structureReport((e.data || {}).text || "", r.config.paragraphWords, !!(e.data || {}).title);\n    postMessage({ ok: true, rev: (e.data || {}).textRevision, result: r });\n  } catch (err) {\n    postMessage({ ok: false, rev: (e.data || {}).textRevision, error: String((err && err.message) || err) });\n  }\n};\n`;
+const workerBoot = `\nonmessage = function (e) {\n  try {\n    var r = BluntedEngine.analyze(e.data || {});\n    r.structure = BluntedEngine.structureReport((e.data || {}).text || "", r.config.paragraphWords, !!(e.data || {}).title);\n    postMessage({ ok: true, rev: (e.data || {}).textRevision, result: r });\n  } catch (err) {\n    postMessage({ ok: false, rev: (e.data || {}).textRevision, error: String((err && err.message) || err) });\n  }\n};\n`;
 
 const workerSrc = bundle + workerBoot;
 const proofreaderSrc = buildSync({

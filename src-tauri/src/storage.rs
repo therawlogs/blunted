@@ -41,6 +41,17 @@ pub fn require_root(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+// Write and flush before replacing. std::fs::rename replaces a file on Mac and Windows.
+pub fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    let tmp = path.with_extension("tmp");
+    let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    file.write_all(content.as_bytes())
+        .and_then(|_| file.sync_all())
+        .map_err(|e| e.to_string())?;
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ArticleSaveReport {
@@ -56,13 +67,8 @@ pub fn save_article(
     crate::library::save(root, doc)?;
     let preferences = (|| -> Result<(), String> {
         let path = root.join("prefs.json");
-        let temporary = path.with_extension("tmp");
-        fs::write(
-            &temporary,
-            serde_json::to_string_pretty(prefs).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        fs::rename(&temporary, &path).map_err(|e| e.to_string())
+        let serialized = serde_json::to_string_pretty(prefs).map_err(|e| e.to_string())?;
+        atomic_write(&path, &serialized)
     })();
     Ok(ArticleSaveReport {
         preferences_saved: preferences.is_ok(),
@@ -228,6 +234,11 @@ mod tests {
     #[test]
     fn durable_article_is_acknowledged_separately_from_failed_preferences() {
         let r = root();
+        let atomic_target = r.join("atomic.txt");
+        atomic_write(&atomic_target, "first").unwrap();
+        atomic_write(&atomic_target, "second").unwrap();
+        assert_eq!(fs::read_to_string(&atomic_target).unwrap(), "second");
+        assert!(!atomic_target.with_extension("tmp").exists());
         fs::create_dir(r.join("prefs.json")).unwrap();
         let doc =
             serde_json::json!({"id":"one", "title":"Synthetic article", "body":"Durable writing"});

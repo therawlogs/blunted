@@ -52,6 +52,7 @@
   var lastWorkerRev = 0;
   var selectedIssue = -1;
   var composing = false;
+  var MAX_CANONICAL_UNDO = 200;
   var canonicalUndo = [], canonicalUndoIndex = -1, pendingCanonicalEdit = null;
   var activeCatFilter = "all";  // category summary tap-to-filter
 
@@ -472,28 +473,20 @@
     announceTimer = setTimeout(announceStatus, 800);
   }
 
-  // Cap backdrop decorations: DOM nodes scale with marks, so render the
-  // first N in document order and note the rest stay in the issue list.
-  var MAX_BG = 2000, MAX_UL = 2000;
-
-  function catToUl(category) {
-    if (category === "passive") return "u-passive";
-    if (category === "adverb") return "u-adverb";
-    if (category === "wordiness") return "u-wordy";
-    if (category === "simpler") return "u-simpler";
-    if (category === "repeated") return "u-repeated";
-    if (category === "hedge") return "u-hedge";
-    if (category === "todo") return "u-todo";
-    return "u";
-  }
-
   function renderBackdrop(text, r) {
-    backdrop.textContent="";
-    if(!activeNote || prefs.review !== "review" || previewOpen) { backdrop.textContent=text; return; }
-    var from=activeNote.from,to=activeNote.to;
-    backdrop.appendChild(document.createTextNode(text.slice(0,from)));
-    var mark=document.createElement("span");mark.className="active-mark";mark.textContent=text.slice(from,to);backdrop.appendChild(mark);
-    backdrop.appendChild(document.createTextNode(text.slice(to)+"\u200b"));syncScroll();
+    backdrop.textContent = "";
+    if (!activeNote || prefs.review !== "review" || previewOpen) {
+      backdrop.textContent = text;
+      return;
+    }
+    var from = activeNote.from, to = activeNote.to;
+    backdrop.appendChild(document.createTextNode(text.slice(0, from)));
+    var mark = document.createElement("span");
+    mark.className = "active-mark";
+    mark.textContent = text.slice(from, to);
+    backdrop.appendChild(mark);
+    backdrop.appendChild(document.createTextNode(text.slice(to) + "\u200b"));
+    syncScroll();
   }
 
   function renderScore(r) {
@@ -582,127 +575,368 @@
   function renderIssues(r) {
     var focused = document.activeElement;
     var hadReviewFocus = focused && (focused.id === "applyNote" || focused.id === "dismissNote" || focused.id === "issues");
-    var proofCategories=["spelling","grammar","repeated","todo"];
-    var candidates = reviewer === "structure" ? ((r.structure && r.structure.issues) || []).concat(r.issues.filter(function(i){return ["paragraph","length"].includes(i.category);})) : r.issues.filter(function(i){return reviewer==="proofread" ? proofCategories.includes(i.category) : !proofCategories.concat(["paragraph","length"]).includes(i.category);});
-    var english=!(r.metrics.language && r.metrics.language.englishLikely===false), rules=r.config.rules||{};
-    function enabled(rule){return rules[rule]!==false && rules[rule]!=="off" && !(state.ignoredRuleIds||[]).includes(rule);}
-    var coverage=[];
-    if(reviewer==="proofread"){
-      if(prefs.spelling)coverage.push("bundled spelling");if(prefs.grammar)coverage.push("bundled grammar");
-      if(english&&enabled("repeated"))coverage.push("repeated words");if(english&&enabled("todo"))coverage.push("placeholders");
-    }else if(reviewer==="structure")coverage=["heading hierarchy","paragraph observations","section lengths","document length observations","optional author questions (separate)"];
-    else if(english){[["wordiness","wordiness"],["filler","optional openings"],["simpler","word choice"],["adverb","adverbs"],["intensifier","intensifiers"],["passive","passive voice"],["hedge","hedges"]].forEach(function(pair){if(enabled(pair[0]))coverage.push(pair[1]);});coverage.push("sentence observations");}
-    if($("passCoverage"))$("passCoverage").textContent=(coverage.length?"Checks enabled: "+coverage.join(", ")+".":"No automated checks enabled in this pass.")+(reviewer==="proofread"?" "+$("proofreadingStatus").textContent:"")+(!english&&reviewer!=="structure"?" English heuristic checks are paused for this text.":"")+" Article exclusions apply.";
+    var proofCategories = ["spelling", "grammar", "repeated", "todo"];
+    var candidates = reviewer === "structure"
+      ? ((r.structure && r.structure.issues) || []).concat(r.issues.filter(function (i) {
+          return ["paragraph", "length"].includes(i.category);
+        }))
+      : r.issues.filter(function (i) {
+          return reviewer === "proofread"
+            ? proofCategories.includes(i.category)
+            : !proofCategories.concat(["paragraph", "length"]).includes(i.category);
+        });
+    var english = !(r.metrics.language && r.metrics.language.englishLikely === false);
+    var rules = r.config.rules || {};
+    function enabled(rule) {
+      return rules[rule] !== false && rules[rule] !== "off" && !(state.ignoredRuleIds || []).includes(rule);
+    }
+    var coverage = [];
+    if (reviewer === "proofread") {
+      if (prefs.spelling) coverage.push("bundled spelling");
+      if (prefs.grammar) coverage.push("bundled grammar");
+      if (english && enabled("repeated")) coverage.push("repeated words");
+      if (english && enabled("todo")) coverage.push("placeholders");
+    } else if (reviewer === "structure") {
+      coverage = [
+        "heading hierarchy",
+        "paragraph observations",
+        "section lengths",
+        "document length observations",
+        "optional author questions (separate)"
+      ];
+    } else if (english) {
+      [
+        ["wordiness", "wordiness"],
+        ["filler", "optional openings"],
+        ["simpler", "word choice"],
+        ["adverb", "adverbs"],
+        ["intensifier", "intensifiers"],
+        ["passive", "passive voice"],
+        ["hedge", "hedges"]
+      ].forEach(function (pair) {
+        if (enabled(pair[0])) coverage.push(pair[1]);
+      });
+      coverage.push("sentence observations");
+    }
+    if ($("passCoverage")) {
+      $("passCoverage").textContent =
+        (coverage.length ? "Checks enabled: " + coverage.join(", ") + "." : "No automated checks enabled in this pass.") +
+        (reviewer === "proofread" ? " " + $("proofreadingStatus").textContent : "") +
+        (!english && reviewer !== "structure" ? " English heuristic checks are paused for this text." : "") +
+        " Article exclusions apply.";
+    }
 
-    function isKept(i){return !editorialProblem(state) && ((state.editorial||{}).keeps||[]).some(function(k){var a=k.anchor;return k.ruleId===i.ruleId && !a.detached && a.from===sourceOffset(i.from) && a.to===sourceOffset(i.to) && displayText(a.exactText)===i.exactText;});}
+    function isKept(i) {
+      return !editorialProblem(state) && ((state.editorial || {}).keeps || []).some(function (k) {
+        var a = k.anchor;
+        return (
+          k.ruleId === i.ruleId &&
+          !a.detached &&
+          a.from === sourceOffset(i.from) &&
+          a.to === sourceOffset(i.to) &&
+          displayText(a.exactText) === i.exactText
+        );
+      });
+    }
     var dismissed = state.dismissedNotes || [];
-    var remaining = candidates.filter(function (i) { return !i.prompt && !(isKept(i) || (!Engine.edEnsure && (dismissed.includes(noteKey(i)) || dismissed.includes(i._legacyDismissalKey)))); });
-    var prompts = candidates.filter(function (i) { return i.prompt && !(isKept(i) || (!Engine.edEnsure && (dismissed.includes(noteKey(i)) || dismissed.includes(i._legacyDismissalKey)))); });
-    r._remaining = remaining; r._prompts = prompts;
-    r._dismissed = candidates.filter(function (i) { return isKept(i) || (!Engine.edEnsure && (dismissed.includes(noteKey(i)) || dismissed.includes(i._legacyDismissalKey))); });
+    var remaining = candidates.filter(function (i) {
+      return !i.prompt && !(isKept(i) || (!Engine.edEnsure && (dismissed.includes(noteKey(i)) || dismissed.includes(i._legacyDismissalKey))));
+    });
+    var prompts = candidates.filter(function (i) {
+      return i.prompt && !(isKept(i) || (!Engine.edEnsure && (dismissed.includes(noteKey(i)) || dismissed.includes(i._legacyDismissalKey))));
+    });
+    r._remaining = remaining;
+    r._prompts = prompts;
+    r._dismissed = candidates.filter(function (i) {
+      return isKept(i) || (!Engine.edEnsure && (dismissed.includes(noteKey(i)) || dismissed.includes(i._legacyDismissalKey)));
+    });
     var group = $("findingGroup").value || "remaining";
     r._uiList = group === "prompts" ? prompts : group === "dismissed" ? r._dismissed : remaining;
-    var unfilteredCount=r._uiList.length;
-    if(activeCatFilter!=="all") r._uiList=r._uiList.filter(function(i){return i.category===activeCatFilter;});
+    var unfilteredCount = r._uiList.length;
+    if (activeCatFilter !== "all") {
+      r._uiList = r._uiList.filter(function (i) { return i.category === activeCatFilter; });
+    }
     r._uiFull = r._uiList;
-    var list = r._uiList, position = activeNote ? activeNote.from : editor.selectionStart || 0;
-    var same = activeNote && list.map(function(i,n){return {i:i,n:n};}).filter(function(v){return v.i.ruleId === activeNote.ruleId && v.i.exactText === activeNote.exactText;}).sort(function(a,b){return Math.abs(a.i.from-position)-Math.abs(b.i.from-position);})[0];
+    var list = r._uiList;
+    var position = activeNote ? activeNote.from : editor.selectionStart || 0;
+    var same = activeNote && list
+      .map(function (i, n) { return { i: i, n: n }; })
+      .filter(function (v) { return v.i.ruleId === activeNote.ruleId && v.i.exactText === activeNote.exactText; })
+      .sort(function (a, b) { return Math.abs(a.i.from - position) - Math.abs(b.i.from - position); })[0];
     selectedIssue = same ? same.n : list.findIndex(function (i) { return i.to >= position; });
     if (selectedIssue < 0 && list.length) selectedIssue = 0;
     activeNote = list[selectedIssue] || null;
     issueCount.textContent = "(" + remaining.length + ")";
     $("issuePosition").textContent = list.length ? (selectedIssue + 1) + " / " + list.length : "";
     $("prevIssue").disabled = $("nextIssue").disabled = !list.length;
-    issuesEl.textContent = ""; issuesEl.setAttribute("aria-busy", "false");
+    issuesEl.textContent = "";
+    issuesEl.setAttribute("aria-busy", "false");
     if (!activeNote) {
-      var empty = document.createElement("p"); empty.className = "muted";
-      empty.textContent = activeCatFilter!=="all" && unfilteredCount ? "No notes in this category. Change the filter in Options." : group === "dismissed" ? "No dismissed notes." : group === "prompts" ? "No self-review prompts for this article." : r._dismissed.filter(function(i){return !i.prompt;}).length ? "No remaining findings. Your dismissed notes are kept separately." : "No findings from the checks listed in this pass. This does not assess meaning or publication readiness.";
+      var empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent =
+        activeCatFilter !== "all" && unfilteredCount
+          ? "No notes in this category. Change the filter in Options."
+          : group === "dismissed"
+          ? "No dismissed notes."
+          : group === "prompts"
+          ? "No self-review prompts for this article."
+          : r._dismissed.filter(function (i) { return !i.prompt; }).length
+          ? "No remaining findings. Your dismissed notes are kept separately."
+          : "No findings from the checks listed in this pass. This does not assess meaning or publication readiness.";
       issuesEl.appendChild(empty);
-      if (prompts.length && group === "remaining") { var promptButton = document.createElement("button"); promptButton.type="button"; promptButton.textContent="Self-review prompts ("+prompts.length+")"; promptButton.addEventListener("click",function(){ $("findingGroup").value="prompts"; activeNote=null; renderIssues(r); renderBackdrop(editor.value,r); }); issuesEl.appendChild(promptButton); }
+      if (prompts.length && group === "remaining") {
+        var promptButton = document.createElement("button");
+        promptButton.type = "button";
+        promptButton.textContent = "Self-review prompts (" + prompts.length + ")";
+        promptButton.addEventListener("click", function () {
+          $("findingGroup").value = "prompts";
+          activeNote = null;
+          renderIssues(r);
+          renderBackdrop(editor.value, r);
+        });
+        issuesEl.appendChild(promptButton);
+      }
     } else {
       var issue = activeNote;
-      var category = document.createElement("div"); category.className = "note-category"; category.textContent = issue.prompt ? "Self-review prompt" : (CAT_LABEL[issue.category] || "Structure");
-      var excerpt = document.createElement("p"); excerpt.className = "note-excerpt"; excerpt.textContent = truncate(issue.exactText || "", 180);
-      var explanation = document.createElement("p"); explanation.className = "note-explanation"; explanation.textContent = issue.explanation;
-      issuesEl.appendChild(category); issuesEl.appendChild(excerpt); issuesEl.appendChild(explanation);
-      var actions = document.createElement("div"); actions.className = "note-actions";
-      if(issue.breakOptions && issue.breakOptions.length && group!=="dismissed") {
-        var breakLabel=document.createElement("label");breakLabel.textContent="Choose a break ";
-        var breakChoice=document.createElement("select");breakChoice.id="paragraphBreakChoice";
-        var none=document.createElement("option");none.value="";none.textContent="Leave paragraph intact";breakChoice.appendChild(none);
-        issue.breakOptions.forEach(function(option,index){var item=document.createElement("option");item.value=String(index);item.textContent="After: "+issue.exactText.slice(Math.max(0,option.at-70),option.at).trim();breakChoice.appendChild(item);});
-        breakChoice.value=issue._breakChoice===undefined?"":String(issue._breakChoice);
-        breakChoice.addEventListener("change",function(){if(lastAnalysis!==r||r.textRevision!==currentRev)return;if(breakChoice.value===""){delete issue.fix;delete issue._breakChoice;}else{issue._breakChoice=Number(breakChoice.value);issue.fix={replacement:issue.breakOptions[issue._breakChoice].replacement,kind:"structural",confidence:"heuristic"};}renderIssues(r);$("paragraphBreakChoice").focus();});
-        breakLabel.appendChild(breakChoice);issuesEl.appendChild(breakLabel);
+      var category = document.createElement("div");
+      category.className = "note-category";
+      category.textContent = issue.prompt ? "Self-review prompt" : (CAT_LABEL[issue.category] || "Structure");
+      var excerpt = document.createElement("p");
+      excerpt.className = "note-excerpt";
+      excerpt.textContent = truncate(issue.exactText || "", 180);
+      var explanation = document.createElement("p");
+      explanation.className = "note-explanation";
+      explanation.textContent = issue.explanation;
+      issuesEl.appendChild(category);
+      issuesEl.appendChild(excerpt);
+      issuesEl.appendChild(explanation);
+      var actions = document.createElement("div");
+      actions.className = "note-actions";
+      if (issue.breakOptions && issue.breakOptions.length && group !== "dismissed") {
+        var breakLabel = document.createElement("label");
+        breakLabel.textContent = "Choose a break ";
+        var breakChoice = document.createElement("select");
+        breakChoice.id = "paragraphBreakChoice";
+        var none = document.createElement("option");
+        none.value = "";
+        none.textContent = "Leave paragraph intact";
+        breakChoice.appendChild(none);
+        issue.breakOptions.forEach(function (option, index) {
+          var item = document.createElement("option");
+          item.value = String(index);
+          item.textContent = "After: " + issue.exactText.slice(Math.max(0, option.at - 70), option.at).trim();
+          breakChoice.appendChild(item);
+        });
+        breakChoice.value = issue._breakChoice === undefined ? "" : String(issue._breakChoice);
+        breakChoice.addEventListener("change", function () {
+          if (lastAnalysis !== r || r.textRevision !== currentRev) return;
+          if (breakChoice.value === "") {
+            delete issue.fix;
+            delete issue._breakChoice;
+          } else {
+            issue._breakChoice = Number(breakChoice.value);
+            issue.fix = {
+              replacement: issue.breakOptions[issue._breakChoice].replacement,
+              kind: "structural",
+              confidence: "heuristic"
+            };
+          }
+          renderIssues(r);
+          $("paragraphBreakChoice").focus();
+        });
+        breakLabel.appendChild(breakChoice);
+        issuesEl.appendChild(breakLabel);
       }
-      var context=document.createElement("details"),contextTitle=document.createElement("summary"),contextText=document.createElement("pre");contextText.tabIndex=0;contextTitle.textContent="Surrounding context";contextText.textContent=editor.value.slice(Math.max(0,editor.value.lastIndexOf("\n\n",Math.max(0,issue.from-1))),Math.min(editor.value.length,issue.to+600));context.appendChild(contextTitle);context.appendChild(contextText);issuesEl.appendChild(context);
-      if(!editorialProblem(state))((state.editorial||{}).preserves||[]).forEach(function(p){if(!p.anchor.detached&&p.anchor.from<sourceOffset(issue.to)&&p.anchor.to>sourceOffset(issue.from)){var preserved=document.createElement("p");preserved.className="preserve-overlap";preserved.textContent="Preserve this: "+p.anchor.exactText+(p.reason?" — "+p.reason:"");issuesEl.appendChild(preserved);}});
+      var context = document.createElement("details");
+      var contextTitle = document.createElement("summary");
+      var contextText = document.createElement("pre");
+      contextText.tabIndex = 0;
+      contextTitle.textContent = "Surrounding context";
+      contextText.textContent = editor.value.slice(
+        Math.max(0, editor.value.lastIndexOf("\n\n", Math.max(0, issue.from - 1))),
+        Math.min(editor.value.length, issue.to + 600)
+      );
+      context.appendChild(contextTitle);
+      context.appendChild(contextText);
+      issuesEl.appendChild(context);
+      if (!editorialProblem(state)) {
+        ((state.editorial || {}).preserves || []).forEach(function (p) {
+          if (!p.anchor.detached && p.anchor.from < sourceOffset(issue.to) && p.anchor.to > sourceOffset(issue.from)) {
+            var preserved = document.createElement("p");
+            preserved.className = "preserve-overlap";
+            preserved.textContent = "Preserve this: " + p.anchor.exactText + (p.reason ? " — " + p.reason : "");
+            issuesEl.appendChild(preserved);
+          }
+        });
+      }
       var correction = Engine.correctionForIssue(editor.value, issue);
       if (correction && group !== "dismissed") {
-        var preview = document.createElement("div"); preview.className = "correction-preview";
-        var beforeLabel = document.createElement("p"); beforeLabel.className = "muted"; beforeLabel.textContent = "Original";
-        var before = document.createElement("pre"); before.tabIndex=0; before.textContent = correction.expectedText;
-        var afterLabel = document.createElement("p"); afterLabel.className = "muted"; afterLabel.textContent = "Proposed";
-        var after = document.createElement("pre"); after.tabIndex=0; after.textContent = correction.replacement || "(Remove this text)";
-        preview.appendChild(beforeLabel); preview.appendChild(before); preview.appendChild(afterLabel); preview.appendChild(after);
+        var preview = document.createElement("div");
+        preview.className = "correction-preview";
+        var beforeLabel = document.createElement("p");
+        beforeLabel.className = "muted";
+        beforeLabel.textContent = "Original";
+        var before = document.createElement("pre");
+        before.tabIndex = 0;
+        before.textContent = correction.expectedText;
+        var afterLabel = document.createElement("p");
+        afterLabel.className = "muted";
+        afterLabel.textContent = "Proposed";
+        var after = document.createElement("pre");
+        after.tabIndex = 0;
+        after.textContent = correction.replacement || "(Remove this text)";
+        preview.appendChild(beforeLabel);
+        preview.appendChild(before);
+        preview.appendChild(afterLabel);
+        preview.appendChild(after);
         issuesEl.appendChild(preview);
         if (issue.fix.replacements && issue.fix.replacements.length > 1) {
-          var choiceLabel = document.createElement("label"); choiceLabel.className = "correction-choice"; choiceLabel.textContent = "Suggestion ";
-          var choice = document.createElement("select"); choice.id = "correctionChoice";
-          issue.fix.replacements.forEach(function (replacement) { var option = document.createElement("option"); option.value = replacement; option.textContent = replacement || "Remove this text"; choice.appendChild(option); });
+          var choiceLabel = document.createElement("label");
+          choiceLabel.className = "correction-choice";
+          choiceLabel.textContent = "Suggestion ";
+          var choice = document.createElement("select");
+          choice.id = "correctionChoice";
+          issue.fix.replacements.forEach(function (replacement) {
+            var option = document.createElement("option");
+            option.value = replacement;
+            option.textContent = replacement || "Remove this text";
+            choice.appendChild(option);
+          });
           choice.value = issue.fix.replacement;
-          choice.addEventListener("change", function () { if (lastAnalysis !== r || r.textRevision !== currentRev) return; issue.fix.replacement = choice.value; renderIssues(r); $("correctionChoice").focus(); });
-          choiceLabel.appendChild(choice); issuesEl.appendChild(choiceLabel);
+          choice.addEventListener("change", function () {
+            if (lastAnalysis !== r || r.textRevision !== currentRev) return;
+            issue.fix.replacement = choice.value;
+            renderIssues(r);
+            $("correctionChoice").focus();
+          });
+          choiceLabel.appendChild(choice);
+          issuesEl.appendChild(choiceLabel);
         }
-        var apply = document.createElement("button"); apply.id = "applyNote"; apply.type = "button";
+        var apply = document.createElement("button");
+        apply.id = "applyNote";
+        apply.type = "button";
         apply.textContent = "Apply change";
-        apply.addEventListener("click",function(){if(lastAnalysis === r) applyFix(issue, r.textRevision);}); actions.appendChild(apply);
+        apply.addEventListener("click", function () {
+          if (lastAnalysis === r) applyFix(issue, r.textRevision);
+        });
+        actions.appendChild(apply);
       }
-      var show = document.createElement("button"); show.type="button"; show.textContent="Show passage";
-      show.addEventListener("click",function(){selectIssue(selectedIssue);}); actions.appendChild(show);
+      var show = document.createElement("button");
+      show.type = "button";
+      show.textContent = "Show passage";
+      show.addEventListener("click", function () { selectIssue(selectedIssue); });
+      actions.appendChild(show);
       if (issue.category === "spelling" && /^[\p{L}]+(?:['’][\p{L}]+)*$/u.test(issue.exactText)) {
-        var keepWord = document.createElement("button"); keepWord.type = "button"; keepWord.textContent = "Allow word throughout article";
+        var keepWord = document.createElement("button");
+        keepWord.type = "button";
+        keepWord.textContent = "Allow word throughout article";
         keepWord.addEventListener("click", function () {
           if (lastAnalysis !== r || r.textRevision !== currentRev || transitioning || closePending) return;
           if ((state.personalWords || []).length >= 300 && !state.personalWords.includes(issue.exactText)) {
-            copyNote.textContent = "Your article already has 300 voice words. Edit the list in Settings → Review before adding another."; return;
+            copyNote.textContent = "Your article already has 300 voice words. Edit the list in Settings → Review before adding another.";
+            return;
           }
           state.personalWords = Array.from(new Set((state.personalWords || []).concat(issue.exactText)));
-          $("personalWords").value = state.personalWords.join(", "); dirty = true; scheduleSave(); runAnalysis();
+          $("personalWords").value = state.personalWords.join(", ");
+          dirty = true;
+          scheduleSave();
+          runAnalysis();
           issuesEl.focus();
-        }); actions.appendChild(keepWord);
+        });
+        actions.appendChild(keepWord);
       }
-      if(editorialDesk && group!=="dismissed" && issue.to>issue.from){var alternativeButton=document.createElement("button");alternativeButton.type="button";alternativeButton.textContent="Write an alternative";alternativeButton.addEventListener("click",function(){if(lastAnalysis!==r||r.textRevision!==currentRev||composing)return;editor.setSelectionRange(issue.from,issue.to);deskSelection=deskPosition();editorialDesk.open("alternative");});actions.appendChild(alternativeButton);}
-      var dismiss = document.createElement("button"); dismiss.id="dismissNote"; dismiss.type="button"; dismiss.textContent = group === "dismissed" ? "Review again" : "Keep this";
-      dismiss.addEventListener("click",function(){
-        if(lastAnalysis!==r || r.textRevision!==currentRev || transitioning || closePending || editorialProblem(state))return;
-        if(Engine.edEnsure){var kept=Engine.edEnsure(state);if(group==="dismissed")kept.keeps=kept.keeps.filter(function(k){return !(k.ruleId===issue.ruleId&&!k.anchor.detached&&k.anchor.from===sourceOffset(issue.from)&&k.anchor.to===sourceOffset(issue.to)&&displayText(k.anchor.exactText)===issue.exactText);});else if(issue.to>issue.from)kept.keeps.push(newRecord({ruleId:issue.ruleId,anchor:Engine.edAnchor(state.body,sourceOffset(issue.from),sourceOffset(issue.to))}));}
+      if (editorialDesk && group !== "dismissed" && issue.to > issue.from) {
+        var alternativeButton = document.createElement("button");
+        alternativeButton.type = "button";
+        alternativeButton.textContent = "Write an alternative";
+        alternativeButton.addEventListener("click", function () {
+          if (lastAnalysis !== r || r.textRevision !== currentRev || composing) return;
+          editor.setSelectionRange(issue.from, issue.to);
+          deskSelection = deskPosition();
+          editorialDesk.open("alternative");
+        });
+        actions.appendChild(alternativeButton);
+      }
+      var dismiss = document.createElement("button");
+      dismiss.id = "dismissNote";
+      dismiss.type = "button";
+      dismiss.textContent = group === "dismissed" ? "Review again" : "Keep this";
+      dismiss.addEventListener("click", function () {
+        if (lastAnalysis !== r || r.textRevision !== currentRev || transitioning || closePending || editorialProblem(state)) return;
+        if (Engine.edEnsure) {
+          var kept = Engine.edEnsure(state);
+          if (group === "dismissed") {
+            kept.keeps = kept.keeps.filter(function (k) {
+              return !(
+                k.ruleId === issue.ruleId &&
+                !k.anchor.detached &&
+                k.anchor.from === sourceOffset(issue.from) &&
+                k.anchor.to === sourceOffset(issue.to) &&
+                displayText(k.anchor.exactText) === issue.exactText
+              );
+            });
+          } else if (issue.to > issue.from) {
+            kept.keeps.push(newRecord({
+              ruleId: issue.ruleId,
+              anchor: Engine.edAnchor(state.body, sourceOffset(issue.from), sourceOffset(issue.to))
+            }));
+          }
+        }
         var key = noteKey(issue);
-        var legacy=issue._legacyDismissalKey, hadLegacy=(state.dismissedNotes||[]).includes(legacy);
-        state.dismissedNotes = (state.dismissedNotes || []).filter(function(k){return k!==key && !(group==="dismissed" && k===legacy);});
-        if(group==="dismissed" && hadLegacy) candidates.filter(function(i){return i!==issue && i._legacyDismissalKey===legacy;}).forEach(function(i){if(!state.dismissedNotes.includes(noteKey(i)))state.dismissedNotes.push(noteKey(i));});
-        if (group !== "dismissed" && (!Engine.edEnsure || issue.to===issue.from)) state.dismissedNotes.push(key);
-        dirty=true; activeNote={from:issue.from, ruleId:"", exactText:""}; scheduleSave(); renderIssues(r); renderBackdrop(editor.value,r); issuesEl.focus();
+        var legacy = issue._legacyDismissalKey;
+        var hadLegacy = (state.dismissedNotes || []).includes(legacy);
+        state.dismissedNotes = (state.dismissedNotes || []).filter(function (k) {
+          return k !== key && !(group === "dismissed" && k === legacy);
+        });
+        if (group === "dismissed" && hadLegacy) {
+          candidates.filter(function (i) { return i !== issue && i._legacyDismissalKey === legacy; }).forEach(function (i) {
+            if (!state.dismissedNotes.includes(noteKey(i))) state.dismissedNotes.push(noteKey(i));
+          });
+        }
+        if (group !== "dismissed" && (!Engine.edEnsure || issue.to === issue.from)) {
+          state.dismissedNotes.push(key);
+        }
+        dirty = true;
+        activeNote = { from: issue.from, ruleId: "", exactText: "" };
+        scheduleSave();
+        renderIssues(r);
+        renderBackdrop(editor.value, r);
+        issuesEl.focus();
         srStatus.textContent = group === "dismissed" ? "Finding restored for review." : "Passage kept by your choice.";
-      }); actions.appendChild(dismiss); issuesEl.appendChild(actions);
+      });
+      actions.appendChild(dismiss);
+      issuesEl.appendChild(actions);
     }
     if (!$("findingsView").hidden) renderFindings();
-    if (hadReviewFocus) { var target = $(focused.id); if(target && target.id !== "issues" && !target.disabled) target.focus(); else issuesEl.focus(); }
+    if (hadReviewFocus) {
+      var target = $(focused.id);
+      if (target && target.id !== "issues" && !target.disabled) target.focus();
+      else issuesEl.focus();
+    }
   }
   function renderFindings() {
     if (analysisFailureRev === currentRev) return;
-    var box=$("findingsList"); box.textContent="";
-    var list=currentNotes();
-    list.slice(0,findingsLimit).forEach(function(issue,index){
-      var li=document.createElement("li"), b=document.createElement("button"); b.type="button";
-      b.id="finding-"+index;b.textContent=(issue.prompt ? "Prompt: " : "")+truncate(issue.exactText || issue.explanation,100);
-      b.setAttribute("aria-current",index===selectedIssue ? "true":"false");
-      b.addEventListener("click",function(){closeFindings(); selectIssue(index);}); li.appendChild(b); box.appendChild(li);
+    var box = $("findingsList");
+    box.textContent = "";
+    var list = currentNotes();
+    list.slice(0, findingsLimit).forEach(function (issue, index) {
+      var li = document.createElement("li"), b = document.createElement("button");
+      b.type = "button";
+      b.id = "finding-" + index;
+      b.textContent = (issue.prompt ? "Prompt: " : "") + truncate(issue.exactText || issue.explanation, 100);
+      b.setAttribute("aria-current", index === selectedIssue ? "true" : "false");
+      b.addEventListener("click", function () { closeFindings(); selectIssue(index); });
+      li.appendChild(b);
+      box.appendChild(li);
     });
     $("loadMoreNotes").hidden = list.length <= findingsLimit;
-    if(!list.length) box.textContent="No notes in this group.";
+    if (!list.length) box.textContent = "No notes in this group.";
   }
-  function closeFindings(){ $("findingsView").hidden=true; issuesEl.hidden=false; }
+  function closeFindings() {
+    $("findingsView").hidden = true;
+    issuesEl.hidden = false;
+  }
 
   function truncate(s, n) {
     s = String(s).replace(/\s+/g, " ");
@@ -710,31 +944,82 @@
   }
 
   function selectIssue(idx) {
-    closePreview(); var list=currentNotes(); if(!list[idx]) return;
-    activeNote=list[idx];selectedIssue=idx;renderIssues(lastAnalysis);renderBackdrop(editor.value,lastAnalysis);
-    editor.focus();editor.setSelectionRange(activeNote.from,activeNote.to);scrollToOffset(activeNote.from);rememberWorkspace();
+    closePreview();
+    var list = currentNotes();
+    if (!list[idx]) return;
+    activeNote = list[idx];
+    selectedIssue = idx;
+    renderIssues(lastAnalysis);
+    renderBackdrop(editor.value, lastAnalysis);
+    editor.focus();
+    editor.setSelectionRange(activeNote.from, activeNote.to);
+    scrollToOffset(activeNote.from);
+    rememberWorkspace();
   }
+
+  var offsetMirror = null, offsetMarker = null;
   function offsetY(off) {
-    var mirror=document.createElement("div"), marker=document.createElement("span");
-    var cs=getComputedStyle(editor);
-    ["fontFamily","fontSize","fontWeight","fontStyle","lineHeight","letterSpacing","tabSize","whiteSpace","overflowWrap","wordBreak","padding","border","boxSizing"].forEach(function(k){mirror.style[k]=cs[k];});
-    mirror.style.position="absolute";mirror.style.visibility="hidden";mirror.style.width=editor.clientWidth+"px";mirror.style.height="auto";mirror.style.left="-10000px";
-    mirror.appendChild(document.createTextNode(editor.value.slice(0,off)));marker.textContent="\u200b";mirror.appendChild(marker);mirror.appendChild(document.createTextNode(editor.value.slice(off)));document.body.appendChild(mirror);
-    var y=marker.getBoundingClientRect().top-mirror.getBoundingClientRect().top;mirror.remove();return y;
+    if (!offsetMirror) {
+      offsetMirror = document.createElement("div");
+      offsetMarker = document.createElement("span");
+      offsetMirror.style.position = "absolute";
+      offsetMirror.style.visibility = "hidden";
+      offsetMirror.style.height = "auto";
+      offsetMirror.style.left = "-10000px";
+      offsetMirror.style.top = "0";
+      offsetMirror.setAttribute("aria-hidden", "true");
+    }
+    var cs = getComputedStyle(editor);
+    [
+      "fontFamily", "fontSize", "fontWeight", "fontStyle", "lineHeight",
+      "letterSpacing", "tabSize", "whiteSpace", "overflowWrap", "wordBreak",
+      "padding", "border", "boxSizing"
+    ].forEach(function (k) {
+      offsetMirror.style[k] = cs[k];
+    });
+    offsetMirror.style.width = editor.clientWidth + "px";
+    offsetMirror.textContent = "";
+    offsetMirror.appendChild(document.createTextNode(editor.value.slice(0, off)));
+    offsetMarker.textContent = "\u200b";
+    offsetMirror.appendChild(offsetMarker);
+    offsetMirror.appendChild(document.createTextNode(editor.value.slice(off)));
+    document.body.appendChild(offsetMirror);
+    var y = offsetMarker.getBoundingClientRect().top - offsetMirror.getBoundingClientRect().top;
+    offsetMirror.remove();
+    offsetMirror.textContent = "";
+    return y;
   }
+
   function scrollToOffset(off) {
     try {
-      var y=offsetY(off);editor.scrollTop=Math.max(0,Math.min(editor.scrollHeight-editor.clientHeight,y-editor.clientHeight*.35));syncScroll();
-      function reveal(){
-        var top=document.querySelector(".masthead").getBoundingClientRect().bottom+16,bottom=window.innerHeight-20;
-        var inspector=$("reviewInspector");if(!inspector.hidden && window.innerWidth<1360 && !previewOpen) bottom=Math.min(bottom,inspector.getBoundingClientRect().top-20);
-        var line=parseFloat(getComputedStyle(editor).lineHeight)||28, point=editor.getBoundingClientRect().top+y-editor.scrollTop, end=point+line;
-        var mark=document.querySelector(".active-mark");
-        if(mark && activeNote && activeNote.from===off){var rect=mark.getClientRects()[0];if(rect){point=rect.top;end=rect.bottom;}}
-        if(point<top || end>bottom) window.scrollBy(0,point-(top+Math.max(32,bottom-top)*.4));
+      var y = offsetY(off);
+      editor.scrollTop = Math.max(0, Math.min(editor.scrollHeight - editor.clientHeight, y - editor.clientHeight * 0.35));
+      syncScroll();
+      function reveal() {
+        var top = document.querySelector(".masthead").getBoundingClientRect().bottom + 16;
+        var bottom = window.innerHeight - 20;
+        var inspector = $("reviewInspector");
+        if (!inspector.hidden && window.innerWidth < 1360 && !previewOpen) {
+          bottom = Math.min(bottom, inspector.getBoundingClientRect().top - 20);
+        }
+        var line = parseFloat(getComputedStyle(editor).lineHeight) || 28;
+        var point = editor.getBoundingClientRect().top + y - editor.scrollTop;
+        var end = point + line;
+        var mark = document.querySelector(".active-mark");
+        if (mark && activeNote && activeNote.from === off) {
+          var rect = mark.getClientRects()[0];
+          if (rect) {
+            point = rect.top;
+            end = rect.bottom;
+          }
+        }
+        if (point < top || end > bottom) {
+          window.scrollBy(0, point - (top + Math.max(32, bottom - top) * 0.4));
+        }
       }
-      reveal();if(window.requestAnimationFrame) window.requestAnimationFrame(reveal);
-    } catch(e) { /* Geometry is unavailable in non-layout test environments. */ }
+      reveal();
+      if (window.requestAnimationFrame) window.requestAnimationFrame(reveal);
+    } catch (e) { /* Geometry is unavailable in non-layout test environments. */ }
   }
   function stepIssue(dir) {
     if(prefs.review!=="review" || previewOpen) setReview("review");
@@ -897,16 +1182,56 @@
     $("proofreadingStatus").textContent = prefs.spelling || prefs.grammar ? "Review will update after this edit." : "Spelling and grammar checks are off.";
     $("articleOutline").setAttribute("aria-busy", "true");
   }
-  function displayText(body){return Engine.tsDisplay?Engine.tsDisplay(body):body;}
-  function sourceOffset(offset){return Engine.tsSourceOffset?Engine.tsSourceOffset(state.body,offset):offset;}
-  function displayOffset(offset){return Engine.tsDisplayOffset?Engine.tsDisplayOffset(state.body,offset):offset;}
-  function canonicalInput(event){
-    var old=state.body, next;
-    if(pendingCanonicalEdit && pendingCanonicalEdit.before===old && displayText(pendingCanonicalEdit.after)===editor.value){next=pendingCanonicalEdit.after;pendingCanonicalEdit=null;canonicalUndo=canonicalUndoIndex<0?[old]:canonicalUndo.slice(0,canonicalUndoIndex+1);canonicalUndo.push(next);canonicalUndoIndex=canonicalUndo.length-1;return next;}
-    if(canonicalUndoIndex<0){canonicalUndo=[old];canonicalUndoIndex=0;}
-    var direction=event&&event.inputType==="historyUndo"?-1:event&&event.inputType==="historyRedo"?1:0;
-    if(direction){for(var i=canonicalUndoIndex+direction;i>=0&&i<canonicalUndo.length;i+=direction){if(displayText(canonicalUndo[i])===editor.value){next=canonicalUndo[i];canonicalUndoIndex=i;break;}}}
-    if(next===undefined){next=Engine.tsAcceptInput?Engine.tsAcceptInput(old,editor.value):editor.value;if(next!==old){canonicalUndo=canonicalUndo.slice(0,canonicalUndoIndex+1);canonicalUndo.push(next);canonicalUndoIndex++;}}
+  function displayText(body) {
+    return Engine.tsDisplay ? Engine.tsDisplay(body) : body;
+  }
+  function sourceOffset(offset) {
+    return Engine.tsSourceOffset ? Engine.tsSourceOffset(state.body, offset) : offset;
+  }
+  function displayOffset(offset) {
+    return Engine.tsDisplayOffset ? Engine.tsDisplayOffset(state.body, offset) : offset;
+  }
+  function pushCanonicalUndo(entry) {
+    canonicalUndo.push(entry);
+    while (canonicalUndo.length > MAX_CANONICAL_UNDO) {
+      canonicalUndo.shift();
+    }
+    canonicalUndoIndex = canonicalUndo.length - 1;
+  }
+  function canonicalInput(event) {
+    var old = state.body, next;
+    if (
+      pendingCanonicalEdit &&
+      pendingCanonicalEdit.before === old &&
+      displayText(pendingCanonicalEdit.after) === editor.value
+    ) {
+      next = pendingCanonicalEdit.after;
+      pendingCanonicalEdit = null;
+      canonicalUndo = canonicalUndoIndex < 0 ? [old] : canonicalUndo.slice(0, canonicalUndoIndex + 1);
+      pushCanonicalUndo(next);
+      return next;
+    }
+    if (canonicalUndoIndex < 0) {
+      canonicalUndo = [old];
+      canonicalUndoIndex = 0;
+    }
+    var direction = event && event.inputType === "historyUndo" ? -1 : event && event.inputType === "historyRedo" ? 1 : 0;
+    if (direction) {
+      for (var i = canonicalUndoIndex + direction; i >= 0 && i < canonicalUndo.length; i += direction) {
+        if (displayText(canonicalUndo[i]) === editor.value) {
+          next = canonicalUndo[i];
+          canonicalUndoIndex = i;
+          break;
+        }
+      }
+    }
+    if (next === undefined) {
+      next = Engine.tsAcceptInput ? Engine.tsAcceptInput(old, editor.value) : editor.value;
+      if (next !== old) {
+        canonicalUndo = canonicalUndo.slice(0, canonicalUndoIndex + 1);
+        pushCanonicalUndo(next);
+      }
+    }
     return next;
   }
   function onTextInput(event) {
@@ -985,10 +1310,12 @@
       [["off", "Off"], ["normal", "Normal"], ["strict", "Strict"]].forEach(function (x) { var op = document.createElement("option"); op.value=x[0]; op.textContent=x[1]; cb.appendChild(op); });
       cb.value = cur === false || cur === "off" ? "off" : cur === "strict" ? "strict" : "normal";
       cb.addEventListener("change", function () {
-        var rules = Object.assign({}, activeProfileConfig().rules); rules[key] = cb.value === "off" ? false : cb.value;
+        var rules = Object.assign({}, activeProfileConfig().rules);
+        rules[key] = cb.value === "off" ? false : cb.value;
         persistProfileField("rules", rules);
-        syncRailToggle(key, cb.value !== "off");
-        updateCustomNote(); runAnalysis(); scheduleSave();
+        updateCustomNote();
+        runAnalysis();
+        scheduleSave();
       });
       lab.appendChild(cb);
       box.appendChild(lab);
@@ -998,19 +1325,23 @@
     hlab.appendChild(document.createTextNode("Hedges"));
     var hsel = document.createElement("select");
     [["off", "Off"], ["note", "Normal"], ["strict", "Strict"]].forEach(function (o) {
-      var op = document.createElement("option"); op.value = o[0]; op.textContent = o[1]; hsel.appendChild(op);
+      var op = document.createElement("option");
+      op.value = o[0];
+      op.textContent = o[1];
+      hsel.appendChild(op);
     });
     var hcur = cfg.rules.hedge;
     hsel.value = hcur === "off" ? "off" : hcur === "strict" ? "strict" : "note";
     hsel.setAttribute("aria-label", "Hedge handling");
     hsel.addEventListener("change", function () {
-      var rules = Object.assign({}, activeProfileConfig().rules); rules.hedge = hsel.value; persistProfileField("rules", rules); updateCustomNote();
+      var rules = Object.assign({}, activeProfileConfig().rules);
+      rules.hedge = hsel.value;
+      persistProfileField("rules", rules);
+      updateCustomNote();
     });
     hlab.appendChild(hsel);
     box.appendChild(hlab);
   }
-
-  function syncRailToggle() {} // Rule controls live in Preferences only.
 
   function updateCustomNote() {
     var n = Object.keys((prefs.profiles && prefs.profiles[prefs.activeProfile]) || {}).length;
@@ -1027,15 +1358,30 @@
   });
   $("profileSel").addEventListener("change", function (e) {
     prefs.activeProfile = e.target.value === "essay" ? "essay" : "clear";
-    state.modeId = prefs.activeProfile; captureReviewSettings(); renderProfileControls(); updateCustomNote(); runAnalysis(); scheduleSave();
+    state.modeId = prefs.activeProfile;
+    captureReviewSettings();
+    renderProfileControls();
+    updateCustomNote();
+    runAnalysis();
+    scheduleSave();
   });
   ["targetGrade", "yellowWords", "redWords", "yellowGrade", "redGrade", "minGradeWords"].forEach(function (key) {
     $(key).addEventListener("change", function (e) {
-      var val = Number(e.target.value), lo = key === "minGradeWords" || key.indexOf("Words") >= 0 ? 5 : 1, hi = key === "redWords" ? 150 : key === "redGrade" ? 35 : key === "targetGrade" ? 30 : 100;
+      var val = Number(e.target.value);
+      var lo = key === "minGradeWords" || key.indexOf("Words") >= 0 ? 5 : 1;
+      var hi = key === "redWords" ? 150 : (key === "redGrade" || key === "targetGrade" ? 35 : 100);
       var current = activeProfileConfig();
-      var invalidPair = (key === "yellowWords" && val > current.redWords) || (key === "redWords" && val < current.yellowWords) || (key === "yellowGrade" && val > current.redGrade) || (key === "redGrade" && val < current.yellowGrade);
-      if (!Number.isFinite(val) || val < lo || val > hi || invalidPair) { renderProfileControls(); return; }
-      persistProfileField(key, val); renderProfileControls();
+      var invalidPair =
+        (key === "yellowWords" && val > current.redWords) ||
+        (key === "redWords" && val < current.yellowWords) ||
+        (key === "yellowGrade" && val > current.redGrade) ||
+        (key === "redGrade" && val < current.yellowGrade);
+      if (!Number.isFinite(val) || val < lo || val > hi || invalidPair) {
+        renderProfileControls();
+        return;
+      }
+      persistProfileField(key, val);
+      renderProfileControls();
     });
   });
   $("btnResetMode").addEventListener("click", function () {
@@ -1169,30 +1515,73 @@
     loadDocIntoUI(); setReview("write"); runAnalysis(); dirty = true; store.save();
   });
 
-  $("btnOpen").addEventListener("click", function () { $("filePick").click(); });
+  async function importArticleContent(name, content) {
+    var text = String(content || "");
+    var next = freshDoc();
+    next.body = text;
+    next.title = (name || "").replace(/\.(txt|md|markdown)$/i, "").slice(0, 120);
+    if (tauri() && tauri().library) {
+      if (transitioning || closePending) {
+        copyNote.textContent = "Finish the current library operation before importing.";
+        return;
+      }
+      transitioning = true;
+      setWorkspaceBusy(true);
+      try {
+        if (!await leaveArticle() || !await saveLibraryArticle(next)) return;
+        state = next;
+        loadDocIntoUI();
+        setReview("write");
+        runAnalysis();
+        setSaveState("Saved");
+      } finally {
+        transitioning = false;
+        setWorkspaceBusy(false);
+      }
+    } else {
+      state = next;
+      loadDocIntoUI();
+      dirty = true;
+      setReview("write");
+      runAnalysis();
+      store.save();
+    }
+  }
+
+  $("btnOpen").addEventListener("click", async function () {
+    if (transitioning || closePending || composing) return;
+    if (tauri() && tauri().openFile) {
+      if (!(tauri() && tauri().library) && !confirmReplace()) return;
+      var epoch = persistenceEpoch;
+      try {
+        var picked = await tauri().openFile();
+        if (!picked || transitioning || closePending || epoch !== persistenceEpoch) return;
+        await importArticleContent(picked.name, picked.content);
+      } catch (e) {
+        copyNote.textContent = "Could not read that article. Current writing was kept.";
+      }
+      return;
+    }
+    $("filePick").click();
+  });
+
   $("filePick").addEventListener("change", function (e) {
     if (transitioning || closePending || composing) return;
     var epoch = persistenceEpoch;
     var f = e.target.files && e.target.files[0];
     if (!f) return;
-    if (!(tauri() && tauri().library) && !confirmReplace()) { e.target.value = ""; return; }
+    if (!(tauri() && tauri().library) && !confirmReplace()) {
+      e.target.value = "";
+      return;
+    }
     var rd = new FileReader();
     rd.onload = async function () {
       if (transitioning || closePending || epoch !== persistenceEpoch) return;
-      var text = String(rd.result || "");
-      var next = freshDoc(); next.body = text; next.title = (f.name || "").replace(/\.(txt|md|markdown)$/i, "").slice(0,120);
-      if (tauri() && tauri().library) {
-        if (transitioning || closePending) { copyNote.textContent = "Finish the current library operation before importing."; return; }
-        transitioning = true; setWorkspaceBusy(true);
-        try {
-          if (!await leaveArticle() || !await saveLibraryArticle(next)) return;
-          state = next; loadDocIntoUI(); setReview("write"); runAnalysis(); setSaveState("Saved");
-        } finally { transitioning = false; setWorkspaceBusy(false); }
-      } else {
-        state = next; loadDocIntoUI(); dirty = true; setReview("write"); runAnalysis(); store.save();
-      }
+      await importArticleContent(f.name, rd.result);
     };
-    rd.onerror = function () { copyNote.textContent = "Could not read that article. Current writing was kept."; };
+    rd.onerror = function () {
+      copyNote.textContent = "Could not read that article. Current writing was kept.";
+    };
     rd.readAsText(f);
     e.target.value = "";
   });
@@ -1469,15 +1858,30 @@
   // Editorial data shares the article's save/transition boundary. No metadata store.
   function editorialProblem(article) {
     if (!Engine.edValidate) return "";
-    try { var original=editorialSources[article.id];if(original){Engine.edValidate(original.editorial);if(original.reviewSettings!==undefined)Engine.edValidateArticle(original);} Engine.edValidate(article.editorial); if(Engine.edValidateArticle && article.reviewSettings!==undefined) Engine.edValidateArticle(article); return ""; } catch (e) { return e.message || "Unsupported editorial material."; }
+    try {
+      var original = editorialSources[article.id];
+      if (original) {
+        Engine.edValidate(original.editorial);
+        if (original.reviewSettings !== undefined) Engine.edValidateArticle(original);
+      }
+      Engine.edValidate(article.editorial);
+      if (Engine.edValidateArticle && article.reviewSettings !== undefined) {
+        Engine.edValidateArticle(article);
+      }
+      return "";
+    } catch (e) {
+      return e.message || "Unsupported editorial material.";
+    }
   }
   function prepareEditorial() {
-    editorialBlocked = editorialProblem(state); cutPreview = null;
+    editorialBlocked = editorialProblem(state);
+    cutPreview = null;
     if (editorialBlocked) {
       if (!editorialSources[state.id]) editorialSources[state.id] = JSON.parse(JSON.stringify(state));
       showStorageNotice("Editorial material could not be read. Saving is blocked; export the complete working copy. " + editorialBlocked, "article");
-    } else if (Engine.edReconcile) Engine.edReconcile(state);
-
+    } else if (Engine.edReconcile) {
+      Engine.edReconcile(state);
+    }
   }
   function acknowledgeEditorial(article) {
     if (editorialProblem(article)) return;
@@ -1485,155 +1889,395 @@
     if (editorialDesk) editorialDesk.render();
   }
   function editorialChanged() {
-    state.updatedAt = new Date().toISOString(); dirty = true; localDataCleared = false;
-    setSaveState(prefs.privateSession ? "Private session — not saved" : "Editing…"); scheduleSave();
+    state.updatedAt = new Date().toISOString();
+    dirty = true;
+    localDataCleared = false;
+    setSaveState(prefs.privateSession ? "Private session — not saved" : "Editing…");
+    scheduleSave();
   }
   function deskPosition() {
-    return {from:sourceOffset(editor.selectionStart),to:sourceOffset(editor.selectionEnd),scroll:editor.scrollTop,page:window.scrollY || 0,articleId:state.id,baseBody:state.body};
+    return {
+      from: sourceOffset(editor.selectionStart),
+      to: sourceOffset(editor.selectionEnd),
+      scroll: editor.scrollTop,
+      page: window.scrollY || 0,
+      articleId: state.id,
+      baseBody: state.body
+    };
   }
   function restoreDeskPosition() {
     if (!deskSelection || deskSelection.articleId !== state.id || previewOpen) return;
-    editor.focus(); editor.setSelectionRange(displayOffset(Math.min(deskSelection.from,state.body.length)), displayOffset(Math.min(deskSelection.to,state.body.length)));
-    editor.scrollTop=deskSelection.scroll; if(window.scrollTo) window.scrollTo(0,deskSelection.page);
+    editor.focus();
+    editor.setSelectionRange(
+      displayOffset(Math.min(deskSelection.from, state.body.length)),
+      displayOffset(Math.min(deskSelection.to, state.body.length))
+    );
+    editor.scrollTop = deskSelection.scroll;
+    if (window.scrollTo) window.scrollTo(0, deskSelection.page);
   }
   function selectedAnchor() {
-    if (!deskSelection || deskSelection.articleId !== state.id || deskSelection.baseBody !== state.body) throw new Error("The passage changed. Close the desk and select it again.");
-    return Engine.edAnchor(state.body,deskSelection.from,deskSelection.to);
+    if (!deskSelection || deskSelection.articleId !== state.id || deskSelection.baseBody !== state.body) {
+      throw new Error("The passage changed. Close the desk and select it again.");
+    }
+    return Engine.edAnchor(state.body, deskSelection.from, deskSelection.to);
   }
   function newRecord(fields) {
-    var now=new Date().toISOString(); return Object.assign({id:articleId(),createdAt:now,updatedAt:now},fields);
+    var now = new Date().toISOString();
+    return Object.assign({ id: articleId(), createdAt: now, updatedAt: now }, fields);
   }
-  function editCanonical(from,to,replacement,baseBody) {
-    if(composing || editor.value!==displayText(baseBody) || state.body!==baseBody) { copyNote.textContent="The passage changed or composition is active. Select and preview it again.";return false; }
-    var previous=deskPosition(), revision=currentRev;
+  function editCanonical(from, to, replacement, baseBody) {
+    if (composing || editor.value !== displayText(baseBody) || state.body !== baseBody) {
+      copyNote.textContent = "The passage changed or composition is active. Select and preview it again.";
+      return false;
+    }
+    var previous = deskPosition(), revision = currentRev;
     // A modal dialog makes the textarea inert in native webviews. Close it only
     // for the synchronous native edit, then reopen it for the result/status UI.
-    var dialog=$("editorialDialog"), suspended=!!(dialog && dialog.open);
-    if(suspended)dialog.close();
+    var dialog = $("editorialDialog"), suspended = !!(dialog && dialog.open);
+    if (suspended) dialog.close();
     try {
-      editor.focus();editor.setSelectionRange(displayOffset(from),displayOffset(to));
-      pendingCanonicalEdit={before:baseBody,after:baseBody.slice(0,from)+replacement+baseBody.slice(to)};
-      var success=false;try{success=document.execCommand(replacement ? "insertText":"delete",false,displayText(replacement));}catch(e){}
-      if(!success){pendingCanonicalEdit=null;editor.setSelectionRange(displayOffset(previous.from),displayOffset(previous.to));editor.scrollTop=previous.scroll;copyNote.textContent="An undoable edit was unavailable. The manuscript is unchanged.";return false;}
-      if(revision===currentRev) onTextInput();
-      pendingCanonicalEdit=null;deskSelection=deskPosition();return true;
-    } finally {if(suspended)dialog.showModal();}
-  }
-  if($("saveWorkingCopy"))$("saveWorkingCopy").addEventListener("click",async function(){
-    if(transitioning||closePending||composing)return;
-    if(editorialDesk&&editorialDesk.hasUnsaved()){copyNote.textContent="Save unfinished desk fields before saving the article.";return;}
-    clearTimeout(saveTimer);await explicitArticleSave();
-  });
-  async function explicitArticleSave() {
-    return await store.save({force:true});
-  }
-  async function editorialAction(name,payload) {
-    if(transitioning || closePending || composing || editorialProblem(state)) return false;
-    payload=payload||{};var ed=Engine.edEnsure(state), record, anchor, now=new Date().toISOString();
-    try {
-      if(name==="nextStep") ed.nextStep=payload.text;
-      else if(name==="noteSave") {
-        record=ed.notes.find(function(n){return n.id===payload.id;});
-        if(record){record.text=payload.text;record.updatedAt=now;}
-        else ed.notes.push(newRecord({text:payload.text,anchor:payload.passage ? selectedAnchor():null}));
-      } else if(name==="preserveSave") {
-        record=ed.preserves.find(function(n){return n.id===payload.id;});
-        if(record){record.reason=payload.text;record.updatedAt=now;}
-        else ed.preserves.push(newRecord({reason:payload.text,anchor:selectedAnchor()}));
-      } else if(name==="reattach") {
-        if(!["notes","preserves","keeps"].includes(payload.kind)) return false;
-        record=ed[payload.kind].find(function(n){return n.id===payload.id;});if(!record)return false;
-        record.anchor=selectedAnchor();record.updatedAt=now;
-      } else if(["noteDelete","preserveDelete","cutDelete","checkpointDelete","keepDelete"].includes(name)) {
-        var kind={noteDelete:"notes",preserveDelete:"preserves",cutDelete:"cuts",checkpointDelete:"checkpoints",keepDelete:"keeps"}[name];
-        ed[kind]=ed[kind].filter(function(n){return n.id!==payload.id;});
-      } else if(name==="cutSave") {
-        anchor=selectedAnchor();
-        record=newRecord({text:anchor.exactText,sourceArticleId:state.id,sourceTitle:state.title,before:anchor.before,after:anchor.after,annotations:[]});
-        ["notes","preserves"].forEach(function(kind){ed[kind].forEach(function(n){if(n.anchor && !n.anchor.detached && n.anchor.from<anchor.to && n.anchor.to>anchor.from)record.annotations.push({kind:kind==="notes"?"note":"preserve",text:kind==="notes"?n.text:n.reason,anchor:Engine.edClone(n.anchor)});});});
-        ed.cuts.push(record); editorialChanged();
-        // Capture before removal. A failed native edit retains both manuscript and cut.
-        var removed=editCanonical(anchor.from,anchor.to,"",state.body);
-        if(!removed){editorialDesk.status("Cut captured, but removal failed. The original passage remains.");editorialDesk.render();return false;}
-      } else if(name==="cutRestorePreview") {
-        record=ed.cuts.find(function(n){return n.id===payload.id;});if(!record)return false;
-        if(!deskSelection || deskSelection.articleId!==state.id || deskSelection.baseBody!==state.body)throw new Error("Close the desk and choose a fresh insertion point.");
-        var at=deskSelection.from, left=state.body.slice(Math.max(0,at-240),at),right=state.body.slice(at,at+240);
-        cutPreview={id:record.id,articleId:state.id,baseBody:state.body,from:at,to:at,before:left+right,after:left+record.text+right};editorialDesk.render();return true;
-      } else if(name==="cutRestoreApply") {
-        record=ed.cuts.find(function(n){return n.id===payload.id;});
-        if(!record || !cutPreview || cutPreview.id!==record.id || cutPreview.articleId!==state.id)throw new Error("Preview an insertion first.");
-        if(!editCanonical(cutPreview.from,cutPreview.from,record.text,cutPreview.baseBody))return false;
-        cutPreview=null;
-      } else if(name==="checkpointSave") {
-        if(!payload.name || !payload.name.trim())throw new Error("Name this checkpoint first.");
-        ed.checkpoints.push(Engine.edCheckpoint(state,payload.name,articleId(),now));
-      } else if(name==="checkpointRestore") {
-        record=ed.checkpoints.find(function(n){return n.id===payload.id;});if(!record)return false;
-        transitioning=true;setWorkspaceBusy(true);clearTimeout(saveTimer);
-        try {
-          ed.checkpoints.push(Engine.edCheckpoint(state,"Before restoring “"+record.name+"”",articleId(),now));editorialChanged();clearTimeout(saveTimer);
-          if(!prefs.privateSession && !await explicitArticleSave()){editorialDesk.status("The current version could not be saved. Restoration stopped; your draft is unchanged.");return false;}
-          var restored=Engine.edRestoreCheckpoint(state,record);restored.updatedAt=now;state=restored;
-          loadDocIntoUI();dirty=true;runAnalysis();
-          if(prefs.privateSession)setSaveState("Private checkpoint restored — temporary");
-          else if(!await explicitArticleSave())showStorageNotice("Restored draft is unsaved. The saved pre-restore checkpoint is retained. Export the complete working copy.","article");
-          return true;
-        } finally {transitioning=false;setWorkspaceBusy(false);if(editorialDesk)editorialDesk.render();}
-      } else if(name==="alternativeStart" || name==="alternativeRetarget") {
-        anchor=selectedAnchor();var replacement=name==="alternativeRetarget" && ed.alternative ? ed.alternative.replacement:"";
-        ed.alternative=newRecord({articleId:state.id,baseTitle:state.title,baseBody:state.body,from:anchor.from,to:anchor.to,original:anchor.exactText,replacement:replacement,status:"draft"});
-      } else if(name==="alternativeSave") {
-        if(!ed.alternative)return false;ed.alternative.replacement=payload.text;ed.alternative.updatedAt=now;
-      } else if(name==="alternativeClose") ed.alternative=null;
-      else if(name==="alternativeApply") {
-        record=ed.alternative;if(!record || Engine.edAlternativeStale(state))throw new Error("This experiment is stale. Select a passage and retarget it before applying.");
-        if(!editCanonical(record.from,record.to,record.replacement,record.baseBody))return false;
-        record.status="applied";record.updatedAt=now;
-      } else return false;
-      Engine.edValidate(ed);editorialChanged();
-      if(["keepDelete","preserveSave","preserveDelete","reattach"].includes(name) && lastAnalysis){renderIssues(lastAnalysis);renderBackdrop(editor.value,lastAnalysis);}
-      if(["noteSave","preserveSave","nextStep","cutSave","cutRestoreApply","alternativeApply"].includes(name))editorialDesk.close({force:true});
-      else editorialDesk.render();
+      editor.focus();
+      editor.setSelectionRange(displayOffset(from), displayOffset(to));
+      pendingCanonicalEdit = {
+        before: baseBody,
+        after: baseBody.slice(0, from) + replacement + baseBody.slice(to)
+      };
+      var success = false;
+      try {
+        success = document.execCommand(replacement ? "insertText" : "delete", false, displayText(replacement));
+      } catch (e) {}
+      if (!success) {
+        pendingCanonicalEdit = null;
+        editor.setSelectionRange(displayOffset(previous.from), displayOffset(previous.to));
+        editor.scrollTop = previous.scroll;
+        copyNote.textContent = "An undoable edit was unavailable. The manuscript is unchanged.";
+        return false;
+      }
+      if (revision === currentRev) onTextInput();
+      pendingCanonicalEdit = null;
+      deskSelection = deskPosition();
       return true;
-    } catch(e){if(editorialDesk)editorialDesk.status(e.message || "The operation could not complete. Your material is retained.");return false;}
+    } finally {
+      if (suspended) dialog.showModal();
+    }
   }
-  if(window.BluntedEditorialUI && Engine.edEnsure) {
-    editorialDesk=window.BluntedEditorialUI({read:function(){return {article:state,editorial:editorialProblem(state)?Engine.edEmpty():Engine.edEnsure(state),blocked:editorialProblem(state),saved:!dirty,privateSession:prefs.privateSession,autosave:prefs.autosave,selection:deskSelection||{from:0,to:0},busy:transitioning||closePending||composing,alternativeStale:!editorialProblem(state)&&Engine.edAlternativeStale(state),checkpointSavedIds:savedCheckpoints[state.id]||[],cutPreview:cutPreview};},action:editorialAction,onClose:restoreDeskPosition});
-    $("openEditorial").addEventListener("click",function(){if(transitioning||closePending||composing)return;deskSelection=deskPosition();cutPreview=null;$("moreMenu").open=false;editorialDesk.open();});
+  if ($("saveWorkingCopy")) {
+    $("saveWorkingCopy").addEventListener("click", async function () {
+      if (transitioning || closePending || composing) return;
+      if (editorialDesk && editorialDesk.hasUnsaved()) {
+        copyNote.textContent = "Save unfinished desk fields before saving the article.";
+        return;
+      }
+      clearTimeout(saveTimer);
+      await explicitArticleSave();
+    });
+  }
+  async function explicitArticleSave() {
+    return await store.save({ force: true });
+  }
+  async function editorialAction(name, payload) {
+    if (transitioning || closePending || composing || editorialProblem(state)) return false;
+    payload = payload || {};
+    var ed = Engine.edEnsure(state), record, anchor, now = new Date().toISOString();
+    try {
+      if (name === "nextStep") {
+        ed.nextStep = payload.text;
+      } else if (name === "noteSave") {
+        record = ed.notes.find(function (n) { return n.id === payload.id; });
+        if (record) {
+          record.text = payload.text;
+          record.updatedAt = now;
+        } else {
+          ed.notes.push(newRecord({
+            text: payload.text,
+            anchor: payload.passage ? selectedAnchor() : null
+          }));
+        }
+      } else if (name === "preserveSave") {
+        record = ed.preserves.find(function (n) { return n.id === payload.id; });
+        if (record) {
+          record.reason = payload.text;
+          record.updatedAt = now;
+        } else {
+          ed.preserves.push(newRecord({
+            reason: payload.text,
+            anchor: selectedAnchor()
+          }));
+        }
+      } else if (name === "reattach") {
+        if (!["notes", "preserves", "keeps"].includes(payload.kind)) return false;
+        record = ed[payload.kind].find(function (n) { return n.id === payload.id; });
+        if (!record) return false;
+        record.anchor = selectedAnchor();
+        record.updatedAt = now;
+      } else if (["noteDelete", "preserveDelete", "cutDelete", "checkpointDelete", "keepDelete"].includes(name)) {
+        var kind = {
+          noteDelete: "notes",
+          preserveDelete: "preserves",
+          cutDelete: "cuts",
+          checkpointDelete: "checkpoints",
+          keepDelete: "keeps"
+        }[name];
+        ed[kind] = ed[kind].filter(function (n) { return n.id !== payload.id; });
+      } else if (name === "cutSave") {
+        anchor = selectedAnchor();
+        record = newRecord({
+          text: anchor.exactText,
+          sourceArticleId: state.id,
+          sourceTitle: state.title,
+          before: anchor.before,
+          after: anchor.after,
+          annotations: []
+        });
+        ["notes", "preserves"].forEach(function (kind) {
+          ed[kind].forEach(function (n) {
+            if (n.anchor && !n.anchor.detached && n.anchor.from < anchor.to && n.anchor.to > anchor.from) {
+              record.annotations.push({
+                kind: kind === "notes" ? "note" : "preserve",
+                text: kind === "notes" ? n.text : n.reason,
+                anchor: Engine.edClone(n.anchor)
+              });
+            }
+          });
+        });
+        ed.cuts.push(record);
+        editorialChanged();
+        // Capture before removal. A failed native edit retains both manuscript and cut.
+        var removed = editCanonical(anchor.from, anchor.to, "", state.body);
+        if (!removed) {
+          editorialDesk.status("Cut captured, but removal failed. The original passage remains.");
+          editorialDesk.render();
+          return false;
+        }
+      } else if (name === "cutRestorePreview") {
+        record = ed.cuts.find(function (n) { return n.id === payload.id; });
+        if (!record) return false;
+        if (!deskSelection || deskSelection.articleId !== state.id || deskSelection.baseBody !== state.body) {
+          throw new Error("Close the desk and choose a fresh insertion point.");
+        }
+        var at = deskSelection.from;
+        var left = state.body.slice(Math.max(0, at - 240), at);
+        var right = state.body.slice(at, at + 240);
+        cutPreview = {
+          id: record.id,
+          articleId: state.id,
+          baseBody: state.body,
+          from: at,
+          to: at,
+          before: left + right,
+          after: left + record.text + right
+        };
+        editorialDesk.render();
+        return true;
+      } else if (name === "cutRestoreApply") {
+        record = ed.cuts.find(function (n) { return n.id === payload.id; });
+        if (!record || !cutPreview || cutPreview.id !== record.id || cutPreview.articleId !== state.id) {
+          throw new Error("Preview an insertion first.");
+        }
+        if (!editCanonical(cutPreview.from, cutPreview.from, record.text, cutPreview.baseBody)) return false;
+        cutPreview = null;
+      } else if (name === "checkpointSave") {
+        if (!payload.name || !payload.name.trim()) throw new Error("Name this checkpoint first.");
+        ed.checkpoints.push(Engine.edCheckpoint(state, payload.name, articleId(), now));
+      } else if (name === "checkpointRestore") {
+        record = ed.checkpoints.find(function (n) { return n.id === payload.id; });
+        if (!record) return false;
+        transitioning = true;
+        setWorkspaceBusy(true);
+        clearTimeout(saveTimer);
+        try {
+          ed.checkpoints.push(Engine.edCheckpoint(state, "Before restoring “" + record.name + "”", articleId(), now));
+          editorialChanged();
+          clearTimeout(saveTimer);
+          if (!prefs.privateSession && !await explicitArticleSave()) {
+            editorialDesk.status("The current version could not be saved. Restoration stopped; your draft is unchanged.");
+            return false;
+          }
+          var restored = Engine.edRestoreCheckpoint(state, record);
+          restored.updatedAt = now;
+          state = restored;
+          loadDocIntoUI();
+          dirty = true;
+          runAnalysis();
+          if (prefs.privateSession) {
+            setSaveState("Private checkpoint restored — temporary");
+          } else if (!await explicitArticleSave()) {
+            showStorageNotice("Restored draft is unsaved. The saved pre-restore checkpoint is retained. Export the complete working copy.", "article");
+          }
+          return true;
+        } finally {
+          transitioning = false;
+          setWorkspaceBusy(false);
+          if (editorialDesk) editorialDesk.render();
+        }
+      } else if (name === "alternativeStart" || name === "alternativeRetarget") {
+        anchor = selectedAnchor();
+        var replacement = name === "alternativeRetarget" && ed.alternative ? ed.alternative.replacement : "";
+        ed.alternative = newRecord({
+          articleId: state.id,
+          baseTitle: state.title,
+          baseBody: state.body,
+          from: anchor.from,
+          to: anchor.to,
+          original: anchor.exactText,
+          replacement: replacement,
+          status: "draft"
+        });
+      } else if (name === "alternativeSave") {
+        if (!ed.alternative) return false;
+        ed.alternative.replacement = payload.text;
+        ed.alternative.updatedAt = now;
+      } else if (name === "alternativeClose") {
+        ed.alternative = null;
+      } else if (name === "alternativeApply") {
+        record = ed.alternative;
+        if (!record || Engine.edAlternativeStale(state)) {
+          throw new Error("This experiment is stale. Select a passage and retarget it before applying.");
+        }
+        if (!editCanonical(record.from, record.to, record.replacement, record.baseBody)) return false;
+        record.status = "applied";
+        record.updatedAt = now;
+      } else {
+        return false;
+      }
+      Engine.edValidate(ed);
+      editorialChanged();
+      if (["keepDelete", "preserveSave", "preserveDelete", "reattach"].includes(name) && lastAnalysis) {
+        renderIssues(lastAnalysis);
+        renderBackdrop(editor.value, lastAnalysis);
+      }
+      if (["noteSave", "preserveSave", "nextStep", "cutSave", "cutRestoreApply", "alternativeApply"].includes(name)) {
+        editorialDesk.close({ force: true });
+      } else {
+        editorialDesk.render();
+      }
+      return true;
+    } catch (e) {
+      if (editorialDesk) editorialDesk.status(e.message || "The operation could not complete. Your material is retained.");
+      return false;
+    }
+  }
+  if (window.BluntedEditorialUI && Engine.edEnsure) {
+    editorialDesk = window.BluntedEditorialUI({
+      read: function () {
+        return {
+          article: state,
+          editorial: editorialProblem(state) ? Engine.edEmpty() : Engine.edEnsure(state),
+          blocked: editorialProblem(state),
+          saved: !dirty,
+          privateSession: prefs.privateSession,
+          autosave: prefs.autosave,
+          selection: deskSelection || { from: 0, to: 0 },
+          busy: transitioning || closePending || composing,
+          alternativeStale: !editorialProblem(state) && Engine.edAlternativeStale(state),
+          checkpointSavedIds: savedCheckpoints[state.id] || [],
+          cutPreview: cutPreview
+        };
+      },
+      action: editorialAction,
+      onClose: restoreDeskPosition
+    });
+    $("openEditorial").addEventListener("click", function () {
+      if (transitioning || closePending || composing) return;
+      deskSelection = deskPosition();
+      cutPreview = null;
+      $("moreMenu").open = false;
+      editorialDesk.open();
+    });
   }
   async function exportWorkingCopy() {
-    if(!Engine.edWorkingCopy)return;
+    if (!Engine.edWorkingCopy) return;
     var envelope;
-    if(editorialProblem(state)) envelope={app:"blunted-article-recovery",version:1,reason:editorialProblem(state),article:JSON.parse(JSON.stringify(state)),originalArticle:editorialSources[state.id]||state};
-    else envelope=Engine.edWorkingCopy(state);
-    var data=JSON.stringify(envelope,null,2),name=(state.title||"Untitled").replace(/[^\p{L}\p{N}._ -]/gu,"_")+".blunted.json";
+    if (editorialProblem(state)) {
+      envelope = {
+        app: "blunted-article-recovery",
+        version: 1,
+        reason: editorialProblem(state),
+        article: JSON.parse(JSON.stringify(state)),
+        originalArticle: editorialSources[state.id] || state
+      };
+    } else {
+      envelope = Engine.edWorkingCopy(state);
+    }
+    var data = JSON.stringify(envelope, null, 2);
+    var name = (state.title || "Untitled").replace(/[^\p{L}\p{N}._ -]/gu, "_") + ".blunted.json";
     try {
-      if(tauri()&&tauri().saveFile) {var exported=await tauri().saveFile(name,data);if(exported===false){copyNote.textContent="Complete working copy export cancelled.";return;}}
-      else {var url=URL.createObjectURL(new Blob([data],{type:"application/json"})),link=document.createElement("a");link.href=url;link.download=name;link.click();setTimeout(function(){URL.revokeObjectURL(url);},1000);}
-      copyNote.textContent="Complete working copy export includes private notes, cuts, checkpoints, and alternatives.";
-    } catch(e){copyNote.textContent="Export failed. Your working material is still here.";}
+      if (tauri() && tauri().saveFile) {
+        var exported = await tauri().saveFile(name, data);
+        if (exported === false) {
+          copyNote.textContent = "Complete working copy export cancelled.";
+          return;
+        }
+      } else {
+        var url = URL.createObjectURL(new Blob([data], { type: "application/json" }));
+        var link = document.createElement("a");
+        link.href = url;
+        link.download = name;
+        link.click();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      }
+      copyNote.textContent = "Complete working copy export includes private notes, cuts, checkpoints, and alternatives.";
+    } catch (e) {
+      copyNote.textContent = "Export failed. Your working material is still here.";
+    }
   }
-  if($("exportWorkingCopy"))$("exportWorkingCopy").addEventListener("click",exportWorkingCopy);
-  if($("importWorkingCopy"))$("importWorkingCopy").addEventListener("click",function(){if(!transitioning&&!closePending)$("workingCopyPick").click();});
-  if($("workingCopyPick"))$("workingCopyPick").addEventListener("change",function(e){
-    var file=e.target.files&&e.target.files[0];if(!file||transitioning||closePending)return;
-    var epoch=persistenceEpoch,reader=new FileReader();
-    reader.onload=async function(){
-      if(epoch!==persistenceEpoch||transitioning||closePending)return;
-      var incoming;try{incoming=Engine.edImportWorkingCopy(JSON.parse(String(reader.result)),articleId());}catch(err){copyNote.textContent=err.message+" Nothing changed.";return;}
-      transitioning=true;setWorkspaceBusy(true);
-      try{
-        if(!await leaveArticle())return;
-        if(tauri()&&tauri().library&&!prefs.privateSession){if(!await saveLibraryArticle(incoming))return;}
-        state=incoming;loadDocIntoUI();dirty=true;setReview("write");runAnalysis();
-        if(!prefs.privateSession){if(tauri()&&tauri().library){dirty=false;acknowledgeEditorial(state);}else await explicitArticleSave();}
-        copyNote.textContent=prefs.privateSession?"Working copy imported temporarily in this private session.":dirty?"Imported working copy is unsaved. Export remains available.":"Working copy imported as a separate article.";
-      }finally{transitioning=false;setWorkspaceBusy(false);}
-    };
-    reader.onerror=function(){copyNote.textContent="Working copy could not be read. Nothing changed.";};
-    reader.readAsText(file);e.target.value="";
-  });
+  if ($("exportWorkingCopy")) $("exportWorkingCopy").addEventListener("click", exportWorkingCopy);
+  if ($("importWorkingCopy")) {
+    $("importWorkingCopy").addEventListener("click", function () {
+      if (!transitioning && !closePending) $("workingCopyPick").click();
+    });
+  }
+  if ($("workingCopyPick")) {
+    $("workingCopyPick").addEventListener("change", function (e) {
+      var file = e.target.files && e.target.files[0];
+      if (!file || transitioning || closePending) return;
+      var epoch = persistenceEpoch, reader = new FileReader();
+      reader.onload = async function () {
+        if (epoch !== persistenceEpoch || transitioning || closePending) return;
+        var incoming;
+        try {
+          incoming = Engine.edImportWorkingCopy(JSON.parse(String(reader.result)), articleId());
+        } catch (err) {
+          copyNote.textContent = err.message + " Nothing changed.";
+          return;
+        }
+        transitioning = true;
+        setWorkspaceBusy(true);
+        try {
+          if (!await leaveArticle()) return;
+          if (tauri() && tauri().library && !prefs.privateSession) {
+            if (!await saveLibraryArticle(incoming)) return;
+          }
+          state = incoming;
+          loadDocIntoUI();
+          dirty = true;
+          setReview("write");
+          runAnalysis();
+          if (!prefs.privateSession) {
+            if (tauri() && tauri().library) {
+              dirty = false;
+              acknowledgeEditorial(state);
+            } else {
+              await explicitArticleSave();
+            }
+          }
+          copyNote.textContent = prefs.privateSession
+            ? "Working copy imported temporarily in this private session."
+            : dirty
+            ? "Imported working copy is unsaved. Export remains available."
+            : "Working copy imported as a separate article.";
+        } finally {
+          transitioning = false;
+          setWorkspaceBusy(false);
+        }
+      };
+      reader.onerror = function () {
+        copyNote.textContent = "Working copy could not be read. Nothing changed.";
+      };
+      reader.readAsText(file);
+      e.target.value = "";
+    });
+  }
 
   // ---------- article workspace ----------
   function cleanArticle(doc) {
@@ -1846,86 +2490,199 @@
     report.sections.forEach(function (section) { var p = document.createElement("p"); p.textContent = section.title + " · " + section.words + " words"; sections.appendChild(p); });
   }
   // Preview renders known local markup only. Link inspection never requests a URL.
-  function appendInline(parent,text) {
-    var pattern=/(!?\[([^\]\n]+)\]\(([^\n)]*)\)|`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*)/g,last=0,m;
-    while((m=pattern.exec(text))){
-      parent.appendChild(document.createTextNode(text.slice(last,m.index)));
+  function appendInline(parent, text) {
+    var pattern = /(!?\[([^\]\n]+)\]\(([^\n)]*)\)|`([^`\n]+)`|\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*|(?:^|(?<=[^\p{L}\p{N}_]))_([^_\n]+)_(?=$|[^\p{L}\p{N}_]))/gu;
+    var last = 0, m;
+    while ((m = pattern.exec(text))) {
+      parent.appendChild(document.createTextNode(text.slice(last, m.index)));
       var node;
-      if(m[2]){
-        if(m[0][0]==="!"){node=document.createElement("span");node.className="image-placeholder";node.textContent="Image omitted: "+m[2]+" ("+m[3]+")";}
-        else {node=document.createElement("details");node.className="source-link";var summary=document.createElement("summary");summary.textContent=m[2];summary.setAttribute("aria-label",m[2]+" — inspect link destination");node.appendChild(summary);var destination=document.createElement("span");destination.textContent=m[3]||"No destination";node.appendChild(destination);}
-      } else {node=document.createElement(m[4]?"code":m[5]?"strong":"em");node.textContent=m[4]||m[5]||m[6];}
-      parent.appendChild(node);last=pattern.lastIndex;
-    }parent.appendChild(document.createTextNode(text.slice(last)));
-  }
-  function renderReading(target){
-    target.textContent="";var blocks=Engine.articleBlocks?Engine.articleBlocks(editor.value):[];
-    if(prefs.exportHeadline !== false && state.title && !(blocks[0] && blocks[0].type==="heading" && blocks[0].level===1 && blocks[0].text===state.title)){var title=document.createElement("h1");title.textContent=state.title;title.dataset.from="0";target.appendChild(title);}
-    var list=null,listType=null,expected=null;
-    blocks.forEach(function(b){
-      var node;
-      if(b.type==="list" || b.type==="ordered"){
-        if(!list || listType!==b.type){list=document.createElement(b.type==="list"?"ul":"ol");listType=b.type;expected=b.number;if(b.type==="ordered") list.setAttribute("start",String(b.number||1));target.appendChild(list);}
-        node=document.createElement("li");if(b.type==="ordered" && b.number!==expected) node.setAttribute("value",String(b.number));expected=(b.number||1)+1;
-        node.dataset.from=String(b.from);node.dataset.to=String(b.to);appendInline(node,b.text);list.appendChild(node);return;
+      if (m[2]) {
+        if (m[0][0] === "!") {
+          node = document.createElement("span");
+          node.className = "image-placeholder";
+          node.textContent = "Image omitted: " + m[2] + " (" + m[3] + ")";
+        } else {
+          node = document.createElement("details");
+          node.className = "source-link";
+          var summary = document.createElement("summary");
+          summary.textContent = m[2];
+          summary.setAttribute("aria-label", m[2] + " — inspect link destination");
+          node.appendChild(summary);
+          var destination = document.createElement("span");
+          destination.textContent = m[3] || "No destination";
+          node.appendChild(destination);
+        }
+      } else {
+        node = document.createElement(m[4] ? "code" : (m[5] || m[6]) ? "strong" : "em");
+        node.textContent = m[4] || m[5] || m[6] || m[7] || m[8];
       }
-      list=null;node=document.createElement(b.type==="heading"?"h"+b.level:b.type==="quote"?"blockquote":b.type==="code"?"pre":"p");node.dataset.from=String(b.from);node.dataset.to=String(b.to);
-      if(b.type==="code") node.textContent=b.text;else appendInline(node,b.text);target.appendChild(node);
+      parent.appendChild(node);
+      last = pattern.lastIndex;
+    }
+    parent.appendChild(document.createTextNode(text.slice(last)));
+  }
+
+  function renderReading(target) {
+    target.textContent = "";
+    var blocks = Engine.articleBlocks ? Engine.articleBlocks(editor.value) : [];
+    if (
+      prefs.exportHeadline !== false &&
+      state.title &&
+      !(blocks[0] && blocks[0].type === "heading" && blocks[0].level === 1 && blocks[0].text === state.title)
+    ) {
+      var title = document.createElement("h1");
+      title.textContent = state.title;
+      title.dataset.from = "0";
+      target.appendChild(title);
+    }
+    var list = null, listType = null, expected = null;
+    blocks.forEach(function (b) {
+      var node;
+      if (b.type === "list" || b.type === "ordered") {
+        if (!list || listType !== b.type) {
+          list = document.createElement(b.type === "list" ? "ul" : "ol");
+          listType = b.type;
+          expected = b.number;
+          if (b.type === "ordered") list.setAttribute("start", String(b.number || 1));
+          target.appendChild(list);
+        }
+        node = document.createElement("li");
+        if (b.type === "ordered" && b.number !== expected) {
+          node.setAttribute("value", String(b.number));
+        }
+        expected = (b.number || 1) + 1;
+        node.dataset.from = String(b.from);
+        node.dataset.to = String(b.to);
+        appendInline(node, b.text);
+        list.appendChild(node);
+        return;
+      }
+      list = null;
+      if (b.type === "hr") {
+        node = document.createElement("hr");
+        node.dataset.from = String(b.from);
+        node.dataset.to = String(b.to);
+        target.appendChild(node);
+        return;
+      }
+      node = document.createElement(
+        b.type === "heading" ? "h" + b.level : b.type === "quote" ? "blockquote" : b.type === "code" ? "pre" : "p"
+      );
+      node.dataset.from = String(b.from);
+      node.dataset.to = String(b.to);
+      if (b.type === "code") node.textContent = b.text;
+      else appendInline(node, b.text);
+      target.appendChild(node);
     });
-    if(!blocks.length && editor.value) target.appendChild(document.createTextNode(editor.value));
+    if (!blocks.length && editor.value) {
+      target.appendChild(document.createTextNode(editor.value));
+    }
   }
-  function scrollReadingTo(off){
-    var nodes=$("readingPreview").querySelectorAll("[data-from]");var target=null;
-    for(var i=0;i<nodes.length;i++){if(Number(nodes[i].dataset.from)<=off) target=nodes[i];else break;}
-    if(target && target.scrollIntoView) target.scrollIntoView({block:"start"});
+
+  function scrollReadingTo(off) {
+    var nodes = $("readingPreview").querySelectorAll("[data-from]");
+    var target = null;
+    for (var i = 0; i < nodes.length; i++) {
+      if (Number(nodes[i].dataset.from) <= off) target = nodes[i];
+      else break;
+    }
+    if (target && target.scrollIntoView) target.scrollIntoView({ block: "start" });
   }
-  function closePreview(){
-    if(!previewOpen) return;var anchor=readingAnchor();previewOpen=false;$("readingPreview").hidden=true;editorWrap.hidden=false;document.body.dataset.preview="false";
-    $("reviewInspector").hidden=prefs.review!=="review";$("viewPreview").setAttribute("aria-pressed","false");$("viewWrite").setAttribute("aria-pressed",prefs.review==="write"?"true":"false");$("viewReview").setAttribute("aria-pressed",prefs.review==="review"?"true":"false");
-    if(anchor!==readEntryAnchor){editor.setSelectionRange(anchor,anchor);scrollToOffset(anchor);}
+
+  function closePreview() {
+    if (!previewOpen) return;
+    var anchor = readingAnchor();
+    previewOpen = false;
+    $("readingPreview").hidden = true;
+    editorWrap.hidden = false;
+    document.body.dataset.preview = "false";
+    $("reviewInspector").hidden = prefs.review !== "review";
+    $("viewPreview").setAttribute("aria-pressed", "false");
+    $("viewWrite").setAttribute("aria-pressed", prefs.review === "write" ? "true" : "false");
+    $("viewReview").setAttribute("aria-pressed", prefs.review === "review" ? "true" : "false");
+    if (anchor !== readEntryAnchor) {
+      editor.setSelectionRange(anchor, anchor);
+      scrollToOffset(anchor);
+    }
   }
-  var readEntryAnchor=0;
-  $("viewPreview").addEventListener("click",function(){
-    if(previewOpen) return;rememberWorkspace();readEntryAnchor=editor.selectionStart||0;renderReading($("readingPreview"));previewOpen=true;srStatus.textContent="";$("readingPreview").hidden=false;editorWrap.hidden=true;document.body.dataset.preview="true";$("reviewInspector").hidden=true;
-    $("viewPreview").setAttribute("aria-pressed","true");$("viewWrite").setAttribute("aria-pressed","false");$("viewReview").setAttribute("aria-pressed","false");$("moreMenu").open=false;$("readingPreview").focus();if(readEntryAnchor) scrollReadingTo(readEntryAnchor);readEntryAnchor=readingAnchor();rememberWorkspace();
+
+  var readEntryAnchor = 0;
+  $("viewPreview").addEventListener("click", function () {
+    if (previewOpen) return;
+    rememberWorkspace();
+    readEntryAnchor = editor.selectionStart || 0;
+    renderReading($("readingPreview"));
+    previewOpen = true;
+    srStatus.textContent = "";
+    $("readingPreview").hidden = false;
+    editorWrap.hidden = true;
+    document.body.dataset.preview = "true";
+    $("reviewInspector").hidden = true;
+    $("viewPreview").setAttribute("aria-pressed", "true");
+    $("viewWrite").setAttribute("aria-pressed", "false");
+    $("viewReview").setAttribute("aria-pressed", "false");
+    $("moreMenu").open = false;
+    $("readingPreview").focus();
+    if (readEntryAnchor) scrollReadingTo(readEntryAnchor);
+    readEntryAnchor = readingAnchor();
+    rememberWorkspace();
   });
 
   function formatMarkdown(kind) {
-    $("moreMenu").open=false;
+    $("moreMenu").open = false;
     if (transitioning || closePending) return;
     closePreview();
-    var from = editor.selectionStart, to = editor.selectionEnd, text = editor.value.slice(from,to), replacement;
-    if (kind === "bold" || kind === "italic") { var mark = kind === "bold" ? "**" : "*"; replacement = mark + (text || "text") + mark; }
-    else {
+    var from = editor.selectionStart, to = editor.selectionEnd, text = editor.value.slice(from, to), replacement;
+    if (kind === "bold" || kind === "italic") {
+      var mark = kind === "bold" ? "**" : "*";
+      replacement = mark + (text || "text") + mark;
+    } else {
       from = editor.value.lastIndexOf("\n", from - 1) + 1;
-      text = editor.value.slice(from,to);
-      replacement = text.split("\n").map(function (line) { return (kind === "heading" ? "## " : "- ") + line; }).join("\n");
+      text = editor.value.slice(from, to);
+      replacement = text.split("\n").map(function (line) {
+        return (kind === "heading" ? "## " : "- ") + line;
+      }).join("\n");
     }
-    editor.focus(); editor.setSelectionRange(from,to);
-    var ok = false; try { ok = document.execCommand("insertText", false, replacement); } catch (e) {}
-    if (!ok) editor.setRangeText(replacement, from,to,"end");
+    editor.focus();
+    editor.setSelectionRange(from, to);
+    var ok = false;
+    try { ok = document.execCommand("insertText", false, replacement); } catch (e) {}
+    if (!ok) editor.setRangeText(replacement, from, to, "end");
     onTextInput();
   }
-  ["Bold", "Italic", "Heading", "List"].forEach(function (kind) { $("format" + kind).addEventListener("click", function () { formatMarkdown(kind.toLowerCase()); }); });
+  ["Bold", "Italic", "Heading", "List"].forEach(function (kind) {
+    $("format" + kind).addEventListener("click", function () { formatMarkdown(kind.toLowerCase()); });
+  });
   document.addEventListener("keydown", function (e) {
     if (document.activeElement !== editor || !(e.metaKey || e.ctrlKey) || e.altKey) return;
-    if (e.key.toLowerCase() === "b" || e.key.toLowerCase() === "i") { e.preventDefault(); formatMarkdown(e.key.toLowerCase() === "b" ? "bold" : "italic"); }
+    if (e.key.toLowerCase() === "b" || e.key.toLowerCase() === "i") {
+      e.preventDefault();
+      formatMarkdown(e.key.toLowerCase() === "b" ? "bold" : "italic");
+    }
   });
   window.BluntedWorkspace = {
     prepareClose: async function () {
       if (clearConfirmationOpen) { closeClearConfirmation(); return false; }
-      if (transitioning || closePending) { copyNote.textContent = "Please wait for the current library operation to finish."; return false; }
+      if (transitioning || closePending) {
+        copyNote.textContent = "Please wait for the current library operation to finish.";
+        return false;
+      }
       closePending = true;
       try {
         if (!await leaveArticle()) return false;
         var articleSnapshot = JSON.stringify(state);
-        clearTimeout(prefsTimer); await saveQueue;
+        clearTimeout(prefsTimer);
+        await saveQueue;
         if (tauri() && tauri().savePrefs && !prefs.privateSession && !localDataCleared) {
           for (;;) {
             var preferenceSnapshot = JSON.stringify(prefs), discardPreferences = false;
-            try { await queueNativePreferences(JSON.parse(preferenceSnapshot)); }
-            catch (e) {
-              var choice = await chooseLeave("Your writing is protected separately. Preferences could not be saved. Retry, keep working, or exit without saving preferences.", "preferences");
+            try {
+              await queueNativePreferences(JSON.parse(preferenceSnapshot));
+            } catch (e) {
+              var choice = await chooseLeave(
+                "Your writing is protected separately. Preferences could not be saved. Retry, keep working, or exit without saving preferences.",
+                "preferences"
+              );
               if (choice === "keep") return false;
               if (choice === "save") continue;
               if (choice !== "discard") return false;
@@ -1939,33 +2696,94 @@
           }
         }
         return !dirty && !transitioning && JSON.stringify(state) === articleSnapshot;
-      } finally { closePending = false; }
+      } finally {
+        closePending = false;
+      }
     }
   };
   window.addEventListener("beforeunload", function (e) {
-    if (dirty && !prefs.privateSession) { store.save(); if (dirty) { e.preventDefault(); e.returnValue = ""; } }
+    if (dirty && !prefs.privateSession) {
+      store.save();
+      if (dirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    }
   });
 
-  ["btnDownload","btnDownloadTxt","btnCopy","btnPrint","btnNew","btnOpen","btnSample"].forEach(function(id){$(id).addEventListener("click",function(){$("moreMenu").open=false;});});
-  document.addEventListener("click",function(e){if(e.target.closest && !e.target.closest("#moreMenu")) $("moreMenu").open=false;});
+  ["btnDownload", "btnDownloadTxt", "btnCopy", "btnPrint", "btnNew", "btnOpen", "btnSample"].forEach(function (id) {
+    $(id).addEventListener("click", function () { $("moreMenu").open = false; });
+  });
+  document.addEventListener("click", function (e) {
+    if (e.target.closest && !e.target.closest("#moreMenu")) $("moreMenu").open = false;
+  });
+
   // Panels use native dialog focus containment; their opener receives focus on close.
   function openPanel(id, focusId) {
-    panelOpener=document.activeElement;panelOpeners[id]=panelOpener;$("moreMenu").open=false;
-    ["workspaceDialog","preferencesDialog","metricsDialog","reviewOptionsDialog"].forEach(function(other){if(id!=="leaveDialog" && other!==id && !$(other).hidden){if($(other).close) $(other).close();$(other).hidden=true;}});
-    var panel=$(id);panel.hidden=false;if(panel.showModal && !panel.open) panel.showModal();
-    if(focusId) $(focusId).focus();
+    panelOpener = document.activeElement;
+    panelOpeners[id] = panelOpener;
+    $("moreMenu").open = false;
+    ["workspaceDialog", "preferencesDialog", "metricsDialog", "reviewOptionsDialog"].forEach(function (other) {
+      if (id !== "leaveDialog" && other !== id && !$(other).hidden) {
+        if ($(other).close) $(other).close();
+        $(other).hidden = true;
+      }
+    });
+    var panel = $(id);
+    panel.hidden = false;
+    if (panel.showModal && !panel.open) panel.showModal();
+    if (focusId) $(focusId).focus();
   }
-  function closePanel(id) {if (id === "preferencesDialog" && clearConfirmationOpen) { closeClearConfirmation(); return; } if (id === "workspaceDialog") { restoreReadRevision++; if (!transitioning) pendingRestore = null; $("importStatus").textContent = ""; } if (id === "preferencesDialog") $("clearStatus").textContent = ""; var panel=$(id);if(panel.close && panel.open) panel.close();panel.hidden=true;var opener=panelOpeners[id];if(opener && opener.focus && (!opener.checkVisibility || opener.checkVisibility()) && (!opener.getClientRects || opener.getClientRects().length)) opener.focus();else if(!initializing) $("viewWrite").focus();}
+
+  function closePanel(id) {
+    if (id === "preferencesDialog" && clearConfirmationOpen) {
+      closeClearConfirmation();
+      return;
+    }
+    if (id === "workspaceDialog") {
+      restoreReadRevision++;
+      if (!transitioning) pendingRestore = null;
+      $("importStatus").textContent = "";
+    }
+    if (id === "preferencesDialog") {
+      $("clearStatus").textContent = "";
+    }
+    var panel = $(id);
+    if (panel.close && panel.open) panel.close();
+    panel.hidden = true;
+    var opener = panelOpeners[id];
+    if (
+      opener &&
+      opener.focus &&
+      (!opener.checkVisibility || opener.checkVisibility()) &&
+      (!opener.getClientRects || opener.getClientRects().length)
+    ) {
+      opener.focus();
+    } else if (!initializing) {
+      $("viewWrite").focus();
+    }
+  }
+
   function showNavigation(tab) {
-    $("libraryPanel").hidden=tab!=="articles" || !libraryReady;$("portableLibrary").hidden=tab!=="articles" || !!(tauri() && tauri().library);
-    $("outlinePanel").hidden=tab!=="outline";
-    $("navArticles").setAttribute("aria-pressed",tab==="articles"?"true":"false");$("navOutline").setAttribute("aria-pressed",tab==="outline"?"true":"false");
-    $("workspaceHeading").textContent=tab==="outline"?"Article outline":"Your articles";
-    if(tab==="articles") renderLibrary();
+    $("libraryPanel").hidden = tab !== "articles" || !libraryReady;
+    $("portableLibrary").hidden = tab !== "articles" || !!(tauri() && tauri().library);
+    $("outlinePanel").hidden = tab !== "outline";
+    $("navArticles").setAttribute("aria-pressed", tab === "articles" ? "true" : "false");
+    $("navOutline").setAttribute("aria-pressed", tab === "outline" ? "true" : "false");
+    $("workspaceHeading").textContent = tab === "outline" ? "Article outline" : "Your articles";
+    if (tab === "articles") renderLibrary();
   }
-  $("openArticles").addEventListener("click",function(){showNavigation("articles");openPanel("workspaceDialog",libraryReady?"librarySearch":"navOutline");});
-  $("openOutline").addEventListener("click",function(){showNavigation("outline");openPanel("workspaceDialog","navOutline");});
-  $("navArticles").addEventListener("click",function(){showNavigation("articles");});$("navOutline").addEventListener("click",function(){showNavigation("outline");});
+  $("openArticles").addEventListener("click", function () {
+    showNavigation("articles");
+    openPanel("workspaceDialog", libraryReady ? "librarySearch" : "navOutline");
+  });
+  $("openOutline").addEventListener("click", function () {
+    showNavigation("outline");
+    openPanel("workspaceDialog", "navOutline");
+  });
+  $("navArticles").addEventListener("click", function () { showNavigation("articles"); });
+  $("navOutline").addEventListener("click", function () { showNavigation("outline"); });
+
   function showSettings(section) {
     ["Appearance", "Review", "Library"].forEach(function (name) {
       $("settings" + name + "Panel").hidden = name !== section;
@@ -1975,49 +2793,136 @@
   ["Appearance", "Review", "Library"].forEach(function (section) {
     $("settings" + section).addEventListener("click", function () { showSettings(section); });
   });
-  $("openPreferences").addEventListener("click",function(){showSettings("Appearance");openPanel("preferencesDialog","themeSel");});
-  $("openReviewMetrics").addEventListener("click",function(){openPanel("metricsDialog");});
-  $("categoryFilter").addEventListener("change",function(){activeCatFilter=$("categoryFilter").value;activeNote=null;if(lastAnalysis){renderIssues(lastAnalysis);renderBackdrop(editor.value,lastAnalysis);}});
-  $("openRules").addEventListener("click",function(){showSettings("Review");openPanel("preferencesDialog","profileSel");});
-  $("openMetrics").addEventListener("click",function(){openPanel("metricsDialog");});
-  $("reviewOptions").addEventListener("click",function(){openPanel("reviewOptionsDialog");});
-  document.querySelectorAll("[data-close]").forEach(function(button){button.addEventListener("click",function(){closePanel(button.dataset.close);});});
-  ["workspaceDialog","preferencesDialog","metricsDialog","reviewOptionsDialog"].forEach(function(id){$(id).addEventListener("cancel",function(e){e.preventDefault();closePanel(id);});});
-  $("leaveDialog").addEventListener("cancel",function(e){e.preventDefault();finishLeave("keep");});
-  function finishLeave(choice){ if(!leaveResolve) return; var resolve=leaveResolve;leaveResolve=null;closePanel("leaveDialog");resolve(choice); }
-  $("leaveKeep").addEventListener("click",function(){finishLeave("keep");});$("leaveDiscard").addEventListener("click",function(){finishLeave("discard");});$("leaveSave").addEventListener("click",function(){finishLeave("save");});
-  function chooseLeave(message, variant){
+  $("openPreferences").addEventListener("click", function () {
+    showSettings("Appearance");
+    openPanel("preferencesDialog", "themeSel");
+  });
+  $("openReviewMetrics").addEventListener("click", function () { openPanel("metricsDialog"); });
+  $("categoryFilter").addEventListener("change", function () {
+    activeCatFilter = $("categoryFilter").value;
+    activeNote = null;
+    if (lastAnalysis) {
+      renderIssues(lastAnalysis);
+      renderBackdrop(editor.value, lastAnalysis);
+    }
+  });
+  $("openRules").addEventListener("click", function () {
+    showSettings("Review");
+    openPanel("preferencesDialog", "profileSel");
+  });
+  $("openMetrics").addEventListener("click", function () { openPanel("metricsDialog"); });
+  $("reviewOptions").addEventListener("click", function () { openPanel("reviewOptionsDialog"); });
+  document.querySelectorAll("[data-close]").forEach(function (button) {
+    button.addEventListener("click", function () { closePanel(button.dataset.close); });
+  });
+  ["workspaceDialog", "preferencesDialog", "metricsDialog", "reviewOptionsDialog"].forEach(function (id) {
+    $(id).addEventListener("cancel", function (e) { e.preventDefault(); closePanel(id); });
+  });
+  $("leaveDialog").addEventListener("cancel", function (e) { e.preventDefault(); finishLeave("keep"); });
+  function finishLeave(choice) {
+    if (!leaveResolve) return;
+    var resolve = leaveResolve;
+    leaveResolve = null;
+    closePanel("leaveDialog");
+    resolve(choice);
+  }
+  $("leaveKeep").addEventListener("click", function () { finishLeave("keep"); });
+  $("leaveDiscard").addEventListener("click", function () { finishLeave("discard"); });
+  $("leaveSave").addEventListener("click", function () { finishLeave("save"); });
+  function chooseLeave(message, variant) {
     if (leaveResolve) return Promise.resolve("keep");
     var preferences = variant === "preferences";
     $("leaveHeading").textContent = preferences ? "Preferences could not be saved" : "Keep this writing?";
     $("leaveKeep").textContent = "Keep working";
     $("leaveSave").textContent = preferences ? "Retry saving preferences" : "Save to library";
     $("leaveDiscard").textContent = preferences ? "Exit without saving preferences" : "Discard unsaved changes";
-    $("leaveMessage").textContent=message;$("leaveSave").hidden=!preferences && (prefs.privateSession || !libraryReady);
-    return new Promise(function(resolve){leaveResolve=resolve;openPanel("leaveDialog","leaveKeep");});
+    $("leaveMessage").textContent = message;
+    $("leaveSave").hidden = !preferences && (prefs.privateSession || !libraryReady);
+    return new Promise(function (resolve) {
+      leaveResolve = resolve;
+      openPanel("leaveDialog", "leaveKeep");
+    });
   }
-  $("allNotes").addEventListener("click",function(){findingsLimit=50;issuesEl.hidden=true;$("findingsView").hidden=false;renderFindings();$("findingGroup").focus();});
-  $("closeFindings").addEventListener("click",function(){closeFindings();issuesEl.focus();});
-  $("findingGroup").value="remaining";
-  $("findingGroup").addEventListener("change",function(){findingsLimit=50;activeNote=null;if(lastAnalysis){renderIssues(lastAnalysis);renderBackdrop(editor.value,lastAnalysis);}});
-  $("loadMoreNotes").addEventListener("click",function(){var first=findingsLimit;findingsLimit+=50;renderFindings();var next=$("finding-"+first);if(next) next.focus();});
-  $("reviewerSel").addEventListener("change",function(){reviewer=$("reviewerSel").value;activeCatFilter="all";$("categoryFilter").value="all";activeNote=null;$("findingGroup").value="remaining";closeFindings();if(lastAnalysis){renderIssues(lastAnalysis);renderBackdrop(editor.value,lastAnalysis);}rememberWorkspace();});
-  $("resetDismissals").addEventListener("click",function(){if(!window.confirm("Reset dismissal decisions for this article? All dismissed notes will return.")) return;state.dismissedNotes=[];dirty=true;scheduleSave();if(lastAnalysis) renderIssues(lastAnalysis);srStatus.textContent="Dismissal decisions reset.";});
+  $("allNotes").addEventListener("click", function () {
+    findingsLimit = 50;
+    issuesEl.hidden = true;
+    $("findingsView").hidden = false;
+    renderFindings();
+    $("findingGroup").focus();
+  });
+  $("closeFindings").addEventListener("click", function () {
+    closeFindings();
+    issuesEl.focus();
+  });
+  $("findingGroup").value = "remaining";
+  $("findingGroup").addEventListener("change", function () {
+    findingsLimit = 50;
+    activeNote = null;
+    if (lastAnalysis) {
+      renderIssues(lastAnalysis);
+      renderBackdrop(editor.value, lastAnalysis);
+    }
+  });
+  $("loadMoreNotes").addEventListener("click", function () {
+    var first = findingsLimit;
+    findingsLimit += 50;
+    renderFindings();
+    var next = $("finding-" + first);
+    if (next) next.focus();
+  });
+  $("reviewerSel").addEventListener("change", function () {
+    reviewer = $("reviewerSel").value;
+    activeCatFilter = "all";
+    $("categoryFilter").value = "all";
+    activeNote = null;
+    $("findingGroup").value = "remaining";
+    closeFindings();
+    if (lastAnalysis) {
+      renderIssues(lastAnalysis);
+      renderBackdrop(editor.value, lastAnalysis);
+    }
+    rememberWorkspace();
+  });
+  $("resetDismissals").addEventListener("click", function () {
+    if (!window.confirm("Reset dismissal decisions for this article? All dismissed notes will return.")) return;
+    state.dismissedNotes = [];
+    dirty = true;
+    scheduleSave();
+    if (lastAnalysis) renderIssues(lastAnalysis);
+    srStatus.textContent = "Dismissal decisions reset.";
+  });
 
   // UI state is kept in preferences, separately from prose and modification dates.
-  var initializing=true;
+  var initializing = true;
   function sanitizeWorkspace(value) {
-    var out={activeId:"",positions:{}};if(!value || typeof value!=="object") return out;
-    if(typeof value.activeId==="string" && /^[a-zA-Z0-9-]{1,100}$/.test(value.activeId)) out.activeId=value.activeId;
-    if(value.positions && typeof value.positions==="object") Object.keys(value.positions).slice(-1000).forEach(function(id){
-      if(!/^[a-zA-Z0-9-]{1,100}$/.test(id)) return;var p=value.positions[id];if(!p || typeof p!=="object") return;
-      var next={};["start","end","scroll","page","anchor","reviewFrom"].forEach(function(k){if(Number.isFinite(p[k]) && p[k]>=0) next[k]=Math.min(p[k],100000000);});
-      next.reading=p.reading===true;next.review=p.review==="review"?"review":"write";next.reviewer=["structure","proofread"].includes(p.reviewer)?p.reviewer:"clarity";out.positions[id]=next;
-    });return out;
+    var out = { activeId: "", positions: {} };
+    if (!value || typeof value !== "object") return out;
+    if (typeof value.activeId === "string" && /^[a-zA-Z0-9-]{1,100}$/.test(value.activeId)) {
+      out.activeId = value.activeId;
+    }
+    if (value.positions && typeof value.positions === "object") {
+      Object.keys(value.positions).slice(-1000).forEach(function (id) {
+        if (!/^[a-zA-Z0-9-]{1,100}$/.test(id)) return;
+        var p = value.positions[id];
+        if (!p || typeof p !== "object") return;
+        var next = {};
+        ["start", "end", "scroll", "page", "anchor", "reviewFrom"].forEach(function (k) {
+          if (Number.isFinite(p[k]) && p[k] >= 0) next[k] = Math.min(p[k], 100000000);
+        });
+        next.reading = p.reading === true;
+        next.review = p.review === "review" ? "review" : "write";
+        next.reviewer = ["structure", "proofread"].includes(p.reviewer) ? p.reviewer : "clarity";
+        out.positions[id] = next;
+      });
+    }
+    return out;
   }
   function queueNativePreferences(value) {
-    var snapshot = presentationPrefs(value),epoch=persistenceEpoch;
-    var job = saveQueue.then(function () { if(prefs.privateSession||epoch!==persistenceEpoch)return; return tauri().savePrefs(snapshot); });
+    var snapshot = presentationPrefs(value), epoch = persistenceEpoch;
+    var job = saveQueue.then(function () {
+      if (prefs.privateSession || epoch !== persistenceEpoch) return;
+      return tauri().savePrefs(snapshot);
+    });
     saveQueue = job.then(function () {}, function () {});
     return job;
   }
@@ -2028,40 +2933,101 @@
   }
   function schedulePrefs() {
     if (initializing) return;
-    if (prefs.privateSession) { preferenceStatus("Private session: changes are temporary and are not saved."); return; }
-    if (loadFailed) { preferenceStatus("Settings cannot be saved while the library is unavailable.", true); return; }
+    if (prefs.privateSession) {
+      preferenceStatus("Private session: changes are temporary and are not saved.");
+      return;
+    }
+    if (loadFailed) {
+      preferenceStatus("Settings cannot be saved while the library is unavailable.", true);
+      return;
+    }
     if (clearing || importing || closePending) return;
     localDataCleared = false;
     var epoch = persistenceEpoch, statusRevision = ++preferencesStatusRevision;
     preferenceStatus("Saving settings…");
-    function saved() { if (!prefs.privateSession && epoch === persistenceEpoch && statusRevision === preferencesStatusRevision) { preferenceStatus("Settings saved on this device."); clearStorageNotice("preferences"); } }
+    function saved() {
+      if (!prefs.privateSession && epoch === persistenceEpoch && statusRevision === preferencesStatusRevision) {
+        preferenceStatus("Settings saved on this device.");
+        clearStorageNotice("preferences");
+      }
+    }
     function failed() {
       if (prefs.privateSession || epoch !== persistenceEpoch || statusRevision !== preferencesStatusRevision) return;
       preferenceStatus("Settings could not be saved. Try changing a setting again. Your article is kept separately.", true);
       showStorageNotice("Preferences could not be saved. Your article is kept separately.", "preferences");
     }
-    clearTimeout(prefsTimer);prefsTimer=setTimeout(function(){
+    clearTimeout(prefsTimer);
+    prefsTimer = setTimeout(function () {
       if (prefs.privateSession || clearing || importing || closePending || epoch !== persistenceEpoch) return;
-      if(tauri() && tauri().savePrefs){ var job=saveQueue.then(function(){if (prefs.privateSession) return; return tauri().savePrefs(presentationPrefs());}).then(saved,failed);saveQueue=job; }
-      else {try{localStorage.setItem(LS_PREFS,JSON.stringify(presentationPrefs()));saved();}catch(e){failed();}}
-    },200);
+      if (tauri() && tauri().savePrefs) {
+        var job = saveQueue.then(function () {
+          if (prefs.privateSession) return;
+          return tauri().savePrefs(presentationPrefs());
+        }).then(saved, failed);
+        saveQueue = job;
+      } else {
+        try {
+          localStorage.setItem(LS_PREFS, JSON.stringify(presentationPrefs()));
+          saved();
+        } catch (e) {
+          failed();
+        }
+      }
+    }, 200);
   }
-  function readingAnchor(){
-    var nodes=$("readingPreview").querySelectorAll("[data-from]");
-    for(var i=0;i<nodes.length;i++){if(nodes[i].getBoundingClientRect().bottom>88) return Number(nodes[i].dataset.from);}
+  function readingAnchor() {
+    var nodes = $("readingPreview").querySelectorAll("[data-from]");
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].getBoundingClientRect().bottom > 88) return Number(nodes[i].dataset.from);
+    }
     return editor.selectionStart || 0;
   }
-  function rememberWorkspace(){
-    if(initializing || !state || prefs.privateSession || clearing || importing) return;
-    prefs.workspace=sanitizeWorkspace(prefs.workspace);prefs.workspace.activeId=state.id;
-    prefs.workspace.positions[state.id]={start:editor.selectionStart||0,end:editor.selectionEnd||0,scroll:editor.scrollTop||0,page:window.scrollY||0,anchor:previewOpen?readingAnchor():editor.selectionStart||0,reading:previewOpen,review:prefs.review,reviewer:reviewer,reviewFrom:activeNote?activeNote.from:editor.selectionStart||0};schedulePrefs();
+  function rememberWorkspace() {
+    if (initializing || !state || prefs.privateSession || clearing || importing) return;
+    prefs.workspace = sanitizeWorkspace(prefs.workspace);
+    prefs.workspace.activeId = state.id;
+    prefs.workspace.positions[state.id] = {
+      start: editor.selectionStart || 0,
+      end: editor.selectionEnd || 0,
+      scroll: editor.scrollTop || 0,
+      page: window.scrollY || 0,
+      anchor: previewOpen ? readingAnchor() : editor.selectionStart || 0,
+      reading: previewOpen,
+      review: prefs.review,
+      reviewer: reviewer,
+      reviewFrom: activeNote ? activeNote.from : editor.selectionStart || 0
+    };
+    schedulePrefs();
   }
-  function restoreWorkspace(){
-    var p=prefs.workspace && prefs.workspace.positions[state.id];
-    if(p){prefs.review=p.review||"write";document.body.dataset.review=prefs.review;$("reviewInspector").hidden=prefs.review!=="review";$("viewWrite").setAttribute("aria-pressed",prefs.review==="write"?"true":"false");$("viewReview").setAttribute("aria-pressed",prefs.review==="review"?"true":"false");editor.setSelectionRange(Math.min(p.start||0,editor.value.length),Math.min(p.end||p.start||0,editor.value.length));editor.scrollTop=p.scroll||0;reviewer=p.reviewer||"clarity";$("reviewerSel").value=reviewer;activeNote={from:p.reviewFrom||p.start||0,ruleId:"",exactText:""};if(window.scrollTo) window.scrollTo(0,p.page||0);}
-    else {editor.setSelectionRange(0,0);editor.scrollTop=0;reviewer="clarity";$("reviewerSel").value=reviewer;activeNote=null;}
-    prefs.workspace=sanitizeWorkspace(prefs.workspace);prefs.workspace.activeId=state.id;syncScroll();
-    if(p && p.reading){editor.setSelectionRange(Math.min(p.anchor||0,editor.value.length),Math.min(p.anchor||0,editor.value.length));$("viewPreview").click();scrollReadingTo(p.anchor||0);}
+  function restoreWorkspace() {
+    var p = prefs.workspace && prefs.workspace.positions[state.id];
+    if (p) {
+      prefs.review = p.review || "write";
+      document.body.dataset.review = prefs.review;
+      $("reviewInspector").hidden = prefs.review !== "review";
+      $("viewWrite").setAttribute("aria-pressed", prefs.review === "write" ? "true" : "false");
+      $("viewReview").setAttribute("aria-pressed", prefs.review === "review" ? "true" : "false");
+      editor.setSelectionRange(Math.min(p.start || 0, editor.value.length), Math.min(p.end || p.start || 0, editor.value.length));
+      editor.scrollTop = p.scroll || 0;
+      reviewer = p.reviewer || "clarity";
+      $("reviewerSel").value = reviewer;
+      activeNote = { from: p.reviewFrom || p.start || 0, ruleId: "", exactText: "" };
+      if (window.scrollTo) window.scrollTo(0, p.page || 0);
+    } else {
+      editor.setSelectionRange(0, 0);
+      editor.scrollTop = 0;
+      reviewer = "clarity";
+      $("reviewerSel").value = reviewer;
+      activeNote = null;
+    }
+    prefs.workspace = sanitizeWorkspace(prefs.workspace);
+    prefs.workspace.activeId = state.id;
+    syncScroll();
+    if (p && p.reading) {
+      editor.setSelectionRange(Math.min(p.anchor || 0, editor.value.length), Math.min(p.anchor || 0, editor.value.length));
+      $("viewPreview").click();
+      scrollReadingTo(p.anchor || 0);
+    }
   }
   ["select","keyup","mouseup","scroll","blur"].forEach(function(type){editor.addEventListener(type,function(){if(clearing) return;var epoch=persistenceEpoch;clearTimeout(workspaceTimer);workspaceTimer=setTimeout(function(){if(epoch===persistenceEpoch) rememberWorkspace();},100);});});
   window.addEventListener("scroll",function(){if(clearing) return;var epoch=persistenceEpoch;clearTimeout(workspaceTimer);workspaceTimer=setTimeout(function(){if(epoch===persistenceEpoch) rememberWorkspace();},150);});

@@ -56,11 +56,8 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     }
 }
 
-fn atomic_write(path: &PathBuf, content: &str) -> Result<(), String> {
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, content).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, path).map_err(|e| e.to_string())?;
-    Ok(())
+fn atomic_write(path: &std::path::Path, content: &str) -> Result<(), String> {
+    storage::atomic_write(path, content)
 }
 
 #[tauri::command]
@@ -98,11 +95,16 @@ fn blunted_load(app: AppHandle) -> Result<Persisted, String> {
 
 #[tauri::command]
 async fn blunted_choose_folder(app: AppHandle) -> Result<Option<String>, String> {
-    let selected = app
-        .dialog()
-        .file()
-        .set_title("Choose blunted autosave folder")
-        .blocking_pick_folder();
+    let dialog_app = app.clone();
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        dialog_app
+            .dialog()
+            .file()
+            .set_title("Choose blunted autosave folder")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     let Some(file_path) = selected else {
         return Ok(None);
     };
@@ -172,11 +174,14 @@ async fn blunted_clear(app: AppHandle) -> Result<storage::ClearReport, String> {
 
 #[tauri::command]
 async fn blunted_open_file(app: AppHandle) -> Result<Option<OpenFile>, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .add_filter("Text & Markdown", &["txt", "md", "markdown"])
-        .blocking_pick_file();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .add_filter("Text & Markdown", &["txt", "md", "markdown"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     match picked {
         None => Ok(None),
         Some(fp) => {
@@ -201,11 +206,14 @@ struct OpenFile {
 
 #[tauri::command]
 async fn blunted_save_as(app: AppHandle, name: String, content: String) -> Result<bool, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .set_file_name(&name)
-        .blocking_save_file();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_file_name(&name)
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     match picked {
         None => Ok(false), // user cancelled — not an error
         Some(fp) => {
@@ -263,6 +271,9 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         &[
             &MenuItem::with_id(app, "view-write", "Write Mode", true, None::<&str>)?,
             &MenuItem::with_id(app, "view-review", "Review Mode", true, None::<&str>)?,
+            &MenuItem::with_id(app, "view-read", "Read Mode", true, None::<&str>)?,
+            &MenuItem::with_id(app, "view-desk", "Writing Desk", true, None::<&str>)?,
+            &MenuItem::with_id(app, "view-articles", "Articles & Outline", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "font-inc", "Increase Font Size", true, None::<&str>)?,
             &MenuItem::with_id(app, "font-dec", "Decrease Font Size", true, None::<&str>)?,

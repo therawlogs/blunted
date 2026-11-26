@@ -42,18 +42,35 @@ export function scanDocument(text) {
     }
   }
 
+  let prevProseLine = null;
   for (const { start, text: line } of lines) {
-    const stripped = line.replace(/\n$/, "");
+    const stripped = line.replace(/\r?\n$/, "");
     // ATX headings: # .. ######
     const hm = stripped.match(/^\s{0,3}#{1,6}\s+\S/);
     if (hm && !isInside(text, excluded, start)) {
       headings.push({ from: start, to: start + line.length, kind: "heading" });
       push(start, start + line.length, "heading");
+      prevProseLine = null;
       continue;
     }
-    // Setext underline (=== / ---) — mark underline only
+    // Setext underline (=== / ---) vs horizontal rule (---)
     if (/^\s{0,3}(=+|-+)\s*$/.test(stripped) && stripped.trim().length > 0) {
-      if (!isInside(text, excluded, start)) push(start, start + line.length, "heading-underline");
+      if (!isInside(text, excluded, start)) {
+        if (prevProseLine) {
+          headings.push({ from: prevProseLine.from, to: start + line.length, kind: "heading" });
+          push(prevProseLine.from, prevProseLine.to, "heading");
+          push(start, start + line.length, "heading-underline");
+        } else {
+          push(start, start + line.length, "hr");
+        }
+      }
+      prevProseLine = null;
+      continue;
+    }
+    // Thematic breaks with * or _
+    if (/^\s{0,3}(?:\*{3,}|_{3,})\s*$/.test(stripped)) {
+      if (!isInside(text, excluded, start)) push(start, start + line.length, "hr");
+      prevProseLine = null;
       continue;
     }
     // Block quotes: lines starting with optional spaces + >
@@ -61,11 +78,13 @@ export function scanDocument(text) {
       quotes.push({ from: start, to: start + line.length, kind: "quote" });
       // Quotes are visible but stylistic rules off by default (config excludeQuotes).
       // We record the range; analyze() decides whether to suppress rule issues there.
+      prevProseLine = null;
       continue;
     }
     // Reference definitions: [label]: url "title"
     if (/^\s{0,3}\[[^\]]+\]:\s*\S/.test(stripped)) {
       if (!isInside(text, excluded, start)) push(start, start + line.length, "ref-def");
+      prevProseLine = null;
       continue;
     }
     // HTML tags: exclude tag spans <...>, keep inner text eligible.
@@ -75,6 +94,9 @@ export function scanDocument(text) {
       const a = start + tm.index, b = a + tm[0].length;
       if (!isInside(text, excluded, a)) push(a, b, "html-tag");
     }
+    prevProseLine = stripped.trim().length > 0 && !isInside(text, excluded, start)
+      ? { from: start, to: start + line.length }
+      : null;
   }
 
   // 4. Links: [label](destination) — exclude destination, keep label.

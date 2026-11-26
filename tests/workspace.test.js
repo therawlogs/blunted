@@ -167,3 +167,39 @@ test('opening Read persists its view separately from article changes',async()=>{
  const h=await harness();await h.click('viewPreview');await h.timers(200);
  assert.equal(h.prefsSaved.at(-1).workspace.positions.one.reading,true);assert.equal(h.saved.length,0);
 });
+
+test('targetGrade accepts up to 35 and btnOpen uses native openFile when available',async()=>{
+ const h=await harness();
+ h.get('targetGrade').value='35';await h.get('targetGrade').fire('change');
+ assert.equal(h.get('targetGrade').value,35);
+ h.bridge.openFile=async()=>({name:'imported-note.md',content:'Imported via native openFile.'});
+ await h.click('btnOpen');
+ assert.equal(h.get('docTitle').value,'imported-note');
+ assert.equal(h.get('editor').value,'Imported via native openFile.');
+ assert.equal(h.saved.at(-1).body,'Imported via native openFile.');
+});
+
+test('canonicalUndo remains bounded across more than 200 edits while preserving recent undo history',async()=>{
+ const h=await harness();
+ for(let i=1;i<=210;i++) await h.input('editor','Edit '+i);
+ h.get('editor').value='Edit 209';
+ await h.get('editor').fire('input',{inputType:'historyUndo'});
+ assert.equal(h.get('editor').value,'Edit 209');
+});
+
+test('Read preview renders _italic_ and __bold__ while keeping snake_case words intact',async()=>{
+ const h=await harness();
+ await h.input('editor','Use _italic_ and __bold__ with foo_bar_baz intact.');
+ await h.click('viewPreview');
+ const preview=h.get('readingPreview');
+ const p=preview.children.find(n=>n.tagName==='P');
+ assert.ok(p);
+ const em=p.children.find(n=>n.tagName==='EM');
+ const strong=p.children.find(n=>n.tagName==='STRONG');
+ assert.ok(em);
+ assert.equal(em.textContent,'italic');
+ assert.ok(strong);
+ assert.equal(strong.textContent,'bold');
+ assert.match(p.textContent,/foo_bar_baz/);
+ assert.equal(p.children.filter(n=>n.tagName==='EM').length,1);
+});

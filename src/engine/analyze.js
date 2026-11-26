@@ -145,12 +145,13 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
         }));
       }
     }
+    const lowerSrc = src.toLowerCase();
     // filler ranges first: a wordiness hit on the same range is a duplicate
     // note, so the more precise filler label wins.
     const fillerRanges = [];
     if (modeCfg.rules.filler) {
       for (const f of FILLER_OPENINGS) {
-        for (const m of findPhrases(src, [f])) {
+        for (const m of findPhrases(src, [f], { lower: lowerSrc })) {
           if (allow("filler", m.from, m.to, m.match)) fillerRanges.push({ from: m.from, to: m.to });
         }
       }
@@ -159,7 +160,7 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
     // wordiness
     if (modeCfg.rules.wordiness) {
       for (const w of WORDINESS) {
-        for (const m of findPhrases(src, [w.from])) {
+        for (const m of findPhrases(src, [w.from], { lower: lowerSrc })) {
           if (!allow("wordiness", m.from, m.to, m.match)) continue;
           if (overlapsFiller(m.from, m.to)) continue;
           issues.push(makeIssue({
@@ -175,10 +176,10 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
     if (modeCfg.rules.hedge === "note" || modeCfg.rules.hedge === "strict") {
       for (const h of HEDGES) {
         // single-word hedges need token-exact; phrases via findPhrases
-        for (const m of findPhrases(src, [h])) {
+        for (const m of findPhrases(src, [h], { lower: lowerSrc })) {
           if (!allow("hedge", m.from, m.to, m.match)) continue;
-          if (h === "may" || h === "might" || h === "could") {
-            // avoid flagging inside code already excluded; keep note-level
+          if (h === "may" && m.match === "May" && (!sentences.some((s) => s.from === m.from) || /^\s+\d/.test(src.slice(m.to)))) {
+            continue;
           }
           issues.push(makeIssue({
             ruleId: "hedge", category: "hedge", severity: "review", confidence: "heuristic",
@@ -205,7 +206,7 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
     // simpler words
     if (modeCfg.rules.simpler) {
       for (const s of SIMPLER) {
-        for (const m of findPhrases(src, [s.from])) {
+        for (const m of findPhrases(src, [s.from], { lower: lowerSrc })) {
           if (!allow("simpler", m.from, m.to, m.match)) continue;
           // don't touch statistical "significant" — not in list; proper names/quotes already excluded via ranges
           issues.push(makeIssue({
@@ -243,7 +244,7 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
     }
     // TODO scan (placeholder markers — on in the single preset)
     if (modeCfg.rules.todo) {
-      for (const m of findPhrases(src, TODO_PATTERNS)) {
+      for (const m of findPhrases(src, TODO_PATTERNS, { lower: lowerSrc })) {
         if (ignoredRules.has("todo")) continue;
         issues.push(makeIssue({
           ruleId: "todo", category: "todo", from: m.from, to: m.to, text: src,

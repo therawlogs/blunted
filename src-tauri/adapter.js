@@ -12,18 +12,6 @@
     var el = document.getElementById(id);
     if (el && el.click) el.click();
   }
-  function editorValue() {
-    var ta = document.getElementById("editor");
-    return ta ? ta.value : "";
-  }
-  function docTitle() {
-    var t = document.getElementById("docTitle");
-    var name = (t && t.value ? t.value : "untitled")
-      .replace(/[\\/:*?"<>|#%&{}$!'@+`=]/g, "").trim().slice(0, 80) || "untitled";
-    name = name.replace(/[. ]+$/, "") || "untitled";
-    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name)) name = "_" + name;
-    return name + ".md";
-  }
 
   window.__BLUNTED_TAURI__ = {
     loadDoc: async function () {
@@ -44,6 +32,7 @@
     },
     library: true,
     chooseFolder: function () { return core.invoke("blunted_choose_folder"); },
+    openFile: function () { return core.invoke("blunted_open_file"); },
     saveDoc: function (payload) {
       return core.invoke("blunted_library_save", { doc: payload.doc, prefs: payload.prefs });
     },
@@ -72,6 +61,9 @@
       }
       case "view-write": click("viewWrite"); break;
       case "view-review": click("viewReview"); break;
+      case "view-read": click("viewPreview"); break;
+      case "view-desk": click("openEditorial"); break;
+      case "view-articles": click("openArticles"); break;
       case "font-inc":
       case "font-dec": {
         var r = document.getElementById("fontSize");

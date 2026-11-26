@@ -24,11 +24,23 @@ if (!html.includes("BluntedEngine")) {
 mkdirSync(frontDir, { recursive: true });
 copyFileSync(resolve(root, "src-tauri/adapter.js"), resolve(frontDir, "tauri-adapter.js"));
 
-const injected = html.replace(
+const proofreaderMatch = html.match(/window\.BluntedProofreaderSrc = ("[^\n]*");/);
+if (!proofreaderMatch) {
+  throw new Error("bundle-tauri: window.BluntedProofreaderSrc not found in dist/index.html");
+}
+const proofreaderSrc = JSON.parse(proofreaderMatch[1]);
+writeFileSync(resolve(frontDir, "proofreader-worker.js"), proofreaderSrc, "utf8");
+
+const withoutInlineProofreader = html.replace(
+  proofreaderMatch[0],
+  'window.BluntedProofreaderUrl = "./proofreader-worker.js";'
+);
+
+const injected = withoutInlineProofreader.replace(
   "</body>",
   '  <script src="./tauri-adapter.js"></script>\n</body>'
 );
-if (injected === html) throw new Error("bundle-tauri: no </body> found in dist/index.html");
+if (injected === withoutInlineProofreader) throw new Error("bundle-tauri: no </body> found in dist/index.html");
 
 writeFileSync(resolve(frontDir, "index.html"), injected, "utf8");
-console.log(`bundle-tauri: wrote src-tauri/frontend/index.html + tauri-adapter.js`);
+console.log(`bundle-tauri: wrote src-tauri/frontend/index.html + proofreader-worker.js + tauri-adapter.js`);

@@ -26,9 +26,8 @@ function severityRank(s) {
 }
 
 // Find all case-insensitive matches of phrases with word boundaries, UTF-16 offsets.
-export function findPhrases(text, phrases, { from = 0, to = text.length } = {}) {
+export function findPhrases(text, phrases, { from = 0, to = text.length, lower = text.toLowerCase() } = {}) {
   const out = [];
-  const lower = text.toLowerCase();
   for (const p of phrases) {
     const needle = p.toLowerCase();
     let idx = lower.indexOf(needle, from);

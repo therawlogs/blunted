@@ -28,6 +28,7 @@ export function articleBlocks(text) {
     if (/^ {0,3}(=+|-+)\s*$/.test(line) && prior && prior.type === 'paragraph' && prior.to + 1 === from && !prior.text.includes('\n')) {
       prior.type = 'heading'; prior.level = line.trim()[0] === '=' ? 1 : 2; prior.to = to; continue;
     }
+    if (/^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) continue;
     let type = 'paragraph', content = line;
     if (/^\s*>/.test(line)) { type = 'quote'; content = line.replace(/^\s*> ?/, ''); }
     else if (/^\s*(?:[-+*]|\d+[.)])\s+/.test(line)) { type = /^\s*\d/.test(line) ? 'ordered' : 'list'; content = line.replace(/^\s*(?:[-+*]|\d+[.)])\s+/, ''); }

@@ -15,6 +15,7 @@ test('proofreader queue retains only one active and the latest pending request',
   const obsolete = h.client.check({text: 'obsolete'}); const rejected = assert.rejects(obsolete, /Superseded/);
   const latest = h.client.check({text: 'latest'}); await rejected;
   assert.equal(h.workers[0].requests.length, 1);
+  assert.equal(h.revoked.length, 1, 'Blob URL is revoked immediately after Worker creation');
   h.respond([{exactText: 'first'}]); await first;
   assert.equal(h.workers[0].requests[1].request.text, 'latest'); h.respond(); await latest;
   assert.equal(h.timers.size, 0);
@@ -33,4 +34,26 @@ test('timeout releases the worker and reset rejects pending writing without reta
   [...h.timers.values()][0](); await rejected;
   const working = h.client.check({text: 'private writing'}); const reset = assert.rejects(working, /reset/);
   h.client.reset(); await reset; assert.equal(h.workers.at(-1).terminated, true); assert.equal(h.timers.size, 0);
+});
+test('external worker URL instantiates Worker directly without Blob or createObjectURL', async () => {
+  const workers = [];
+  class Worker { constructor(url) { this.url = url; this.requests = []; workers.push(this); } postMessage(request) { this.requests.push(request); } terminate() { this.terminated = true; } }
+  const window = {BluntedProofreaderUrl: './proofreader-worker.js'};
+  vm.runInNewContext(source, {
+    window,
+    Worker,
+    Blob: class { constructor() { throw new Error('Blob must not be used when BluntedProofreaderUrl is set'); } },
+    URL: {
+      createObjectURL() { throw new Error('createObjectURL must not be called when BluntedProofreaderUrl is set'); },
+      revokeObjectURL() { throw new Error('revokeObjectURL must not be called when BluntedProofreaderUrl is set'); }
+    },
+    setTimeout() { return 1; },
+    clearTimeout() {}
+  });
+  const pending = window.BluntedProofreader.check({text: 'desktop build'});
+  assert.equal(workers.length, 1);
+  assert.equal(workers[0].url, './proofreader-worker.js');
+  workers[0].onmessage({data: {id: workers[0].requests[0].id, ok: true, issues: [{exactText: 'desktop'}]}});
+  const issues = await pending;
+  assert.deepEqual(issues, [{exactText: 'desktop'}]);
 });

@@ -5,6 +5,7 @@ import { ari, fleschKincaid, colemanLiau, smog } from "../src/engine/readability
 import { countSyllables } from "../src/engine/syllables.js";
 import { segmentSentences } from "../src/engine/segmenter.js";
 import { countGraphemes } from "../src/engine/graphemes.js";
+import { findPhrases } from "../src/engine/rules/helpers.js";
 
 // 1. Empty / whitespace / punctuation / emoji never crash; grade null
 test("acceptance 1: degenerate inputs", () => {
@@ -146,4 +147,24 @@ test("filler suppresses overlapping wordiness", () => {
   assert.equal(hits.length, 1);
   assert.equal(hits[0].ruleId, "filler");
   assert.equal(hits[0].fix.replacement, "The samples were collected.");
+});
+
+test("findPhrases supports precomputed lower string while remaining backward compatible", () => {
+  const text = "In order to utilize this method, we utilize it.";
+  const lower = text.toLowerCase();
+  const a = findPhrases(text, ["in order to", "utilize"]);
+  const b = findPhrases(text, ["in order to", "utilize"], { lower });
+  assert.deepEqual(b, a);
+  assert.equal(b.length, 3);
+});
+
+test("capitalized May in date contexts does not flag as hedge while modal may/May still flags", () => {
+  const dateMid = analyze({ text: "On May 12, we met to discuss the plan." });
+  assert.ok(!dateMid.issues.some((i) => i.ruleId === "hedge"), "On May 12 should not flag");
+  const dateStart = analyze({ text: "May 2026 brought clear skies." });
+  assert.ok(!dateStart.issues.some((i) => i.ruleId === "hedge"), "May 2026 should not flag");
+  const modalLower = analyze({ text: "It may rain tomorrow." });
+  assert.ok(modalLower.issues.some((i) => i.ruleId === "hedge" && i.exactText === "may"), "lowercase may should flag");
+  const modalStart = analyze({ text: "May we suggest a simpler approach?" });
+  assert.ok(modalStart.issues.some((i) => i.ruleId === "hedge" && i.exactText === "May"), "sentence-initial modal May should flag");
 });

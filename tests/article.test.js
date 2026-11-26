@@ -122,3 +122,22 @@ test('article exports include the headline by default without application metada
  assert.equal(exportArticle('A title','# A title\n\nBody.'),'# A title\n\nBody.');
  assert.equal(exportArticle('A title','A title\n=======\n\nBody.'),'A title\n=======\n\nBody.');
 });
+
+test('standalone horizontal rules are skipped while Setext headings work with LF and CRLF', () => {
+  const lf = 'Title\n=====\n\nFirst paragraph.\n\n---\n\nSubtitle\n-----\n\n***\n\nSecond paragraph.';
+  const lfBlocks = articleBlocks(lf);
+  assert.deepEqual(lfBlocks.map(b => ({ type: b.type, level: b.level, text: b.text })), [
+    { type: 'heading', level: 1, text: 'Title' },
+    { type: 'paragraph', level: undefined, text: 'First paragraph.' },
+    { type: 'heading', level: 2, text: 'Subtitle' },
+    { type: 'paragraph', level: undefined, text: 'Second paragraph.' },
+  ]);
+  const crlf = lf.replace(/\n/g, '\r\n');
+  const crlfBlocks = articleBlocks(crlf);
+  assert.deepEqual(crlfBlocks.map(b => ({ type: b.type, level: b.level, text: b.text })), [
+    { type: 'heading', level: 1, text: 'Title' },
+    { type: 'paragraph', level: undefined, text: 'First paragraph.' },
+    { type: 'heading', level: 2, text: 'Subtitle' },
+    { type: 'paragraph', level: undefined, text: 'Second paragraph.' },
+  ]);
+});

@@ -3,11 +3,16 @@
 (function () {
   'use strict';
   var worker = null, sourceUrl = null, active = null, pending = null, nextId = 0;
+  function revokeSourceUrl() {
+    if (sourceUrl) {
+      URL.revokeObjectURL(sourceUrl);
+      sourceUrl = null;
+    }
+  }
   function fail(error) {
     if (worker) worker.terminate();
     worker = null;
-    if (sourceUrl) URL.revokeObjectURL(sourceUrl);
-    sourceUrl = null;
+    revokeSourceUrl();
     var jobs = [active, pending]; active = pending = null;
     jobs.forEach(function (job) { if (job) { clearTimeout(job.timer); job.reject(error); } });
   }
@@ -16,8 +21,13 @@
     active = pending; pending = null;
     try {
       if (!worker) {
-        sourceUrl = URL.createObjectURL(new Blob([window.BluntedProofreaderSrc], {type: 'text/javascript'}));
-        worker = new Worker(sourceUrl);
+        if (window.BluntedProofreaderUrl) {
+          worker = new Worker(window.BluntedProofreaderUrl);
+        } else {
+          sourceUrl = URL.createObjectURL(new Blob([window.BluntedProofreaderSrc], {type: 'text/javascript'}));
+          worker = new Worker(sourceUrl);
+          revokeSourceUrl();
+        }
         var instance = worker;
         worker.onmessage = function (event) {
           if (worker !== instance) return;

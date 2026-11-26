@@ -110,92 +110,99 @@ fn validate_review_fields(value: &Value) -> Result<(), String> {
     }
     Ok(())
 }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ReviewSettings {
+    active_profile: Option<String>,
+    #[serde(rename = "spelling")]
+    _spelling: Option<bool>,
+    #[serde(rename = "grammar")]
+    _grammar: Option<bool>,
+    #[serde(rename = "includeQuotes")]
+    _include_quotes: Option<bool>,
+    proofreading_dialect: Option<String>,
+    profiles: Option<std::collections::BTreeMap<String, ProfileSettings>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ProfileSettings {
+    target_grade: Option<f64>,
+    yellow_words: Option<f64>,
+    red_words: Option<f64>,
+    yellow_grade: Option<f64>,
+    red_grade: Option<f64>,
+    min_grade_words: Option<f64>,
+    rules: Option<std::collections::BTreeMap<String, Value>>,
+}
+
 fn validate_review_settings(settings: &Value) -> Result<(), String> {
-    let settings = settings
-        .as_object()
-        .ok_or("Invalid article review settings")?;
-    for (key, value) in settings {
-        let valid = match key.as_str() {
-            "activeProfile" => matches!(value.as_str(), Some("clear" | "essay")),
-            "spelling" | "grammar" | "includeQuotes" => value.is_boolean(),
-            "proofreadingDialect" => matches!(
-                value.as_str(),
-                Some("american" | "british" | "australian" | "canadian" | "indian")
-            ),
-            "profiles" => {
-                let profiles = value.as_object().ok_or("Invalid article profiles")?;
-                for (id, profile) in profiles {
-                    if id != "clear" && id != "essay" {
-                        return Err("Unsupported article profile".into());
-                    }
-                    let profile = profile.as_object().ok_or("Invalid article profile")?;
-                    for (field, setting) in profile {
-                        if field == "rules" {
-                            let rules = setting.as_object().ok_or("Invalid article rules")?;
-                            for (rule, mode) in rules {
-                                if ![
-                                    "passive",
-                                    "adverb",
-                                    "intensifier",
-                                    "wordiness",
-                                    "filler",
-                                    "simpler",
-                                    "repeated",
-                                    "todo",
-                                    "hedge",
-                                ]
-                                .contains(&rule.as_str())
-                                    || !(mode.is_boolean()
-                                        || matches!(mode.as_str(), Some("normal" | "strict"))
-                                        || rule == "hedge"
-                                            && matches!(mode.as_str(), Some("off" | "note")))
-                                {
-                                    return Err("Unsupported article rule setting".into());
-                                }
-                            }
-                        } else {
-                            let (low, high) = match field.as_str() {
-                                "targetGrade" => (1.0, 35.0),
-                                "yellowWords" => (5.0, 100.0),
-                                "redWords" => (8.0, 150.0),
-                                "yellowGrade" => (1.0, 30.0),
-                                "redGrade" => (2.0, 35.0),
-                                "minGradeWords" => (5.0, 100.0),
-                                _ => return Err("Unsupported article profile threshold".into()),
-                            };
-                            if !setting
-                                .as_f64()
-                                .is_some_and(|number| number >= low && number <= high)
-                            {
-                                return Err("Invalid article profile threshold".into());
-                            }
-                        }
-                    }
-                    let (yellow_words, red_words, yellow_grade, red_grade) = if id == "essay" {
-                        (35.0, 55.0, 14.0, 18.0)
-                    } else {
-                        (25.0, 40.0, 12.0, 16.0)
-                    };
-                    let threshold = |field, default| {
-                        profile
-                            .get(field)
-                            .and_then(Value::as_f64)
-                            .unwrap_or(default)
-                    };
-                    if threshold("yellowWords", yellow_words) > threshold("redWords", red_words)
-                        || threshold("yellowGrade", yellow_grade) > threshold("redGrade", red_grade)
-                    {
-                        return Err("Article profile thresholds are out of order".into());
+    let parsed: ReviewSettings = serde_json::from_value(settings.clone())
+        .map_err(|e| format!("Invalid article review settings: {e}"))?;
+    if let Some(ref p) = parsed.active_profile {
+        if !matches!(p.as_str(), "clear" | "essay") {
+            return Err("Unsupported or invalid article review setting: activeProfile".into());
+        }
+    }
+    if let Some(ref d) = parsed.proofreading_dialect {
+        if !matches!(
+            d.as_str(),
+            "american" | "british" | "australian" | "canadian" | "indian"
+        ) {
+            return Err("Unsupported or invalid article review setting: proofreadingDialect".into());
+        }
+    }
+    if let Some(profiles) = parsed.profiles {
+        for (id, profile) in profiles {
+            if id != "clear" && id != "essay" {
+                return Err("Unsupported article profile".into());
+            }
+            for (val, low, high) in [
+                (profile.target_grade, 1.0, 35.0),
+                (profile.yellow_words, 5.0, 100.0),
+                (profile.red_words, 8.0, 150.0),
+                (profile.yellow_grade, 1.0, 30.0),
+                (profile.red_grade, 2.0, 35.0),
+                (profile.min_grade_words, 5.0, 100.0),
+            ] {
+                if let Some(n) = val {
+                    if !(low..=high).contains(&n) {
+                        return Err("Invalid article profile threshold".into());
                     }
                 }
-                true
             }
-            _ => false,
-        };
-        if !valid {
-            return Err(format!(
-                "Unsupported or invalid article review setting: {key}"
-            ));
+            if let Some(rules) = profile.rules {
+                for (rule, mode) in rules {
+                    let valid_rule = [
+                        "passive",
+                        "adverb",
+                        "intensifier",
+                        "wordiness",
+                        "filler",
+                        "simpler",
+                        "repeated",
+                        "todo",
+                        "hedge",
+                    ]
+                    .contains(&rule.as_str());
+                    let valid_mode = mode.is_boolean()
+                        || matches!(mode.as_str(), Some("normal" | "strict"))
+                        || (rule == "hedge" && matches!(mode.as_str(), Some("off" | "note")));
+                    if !valid_rule || !valid_mode {
+                        return Err("Unsupported article rule setting".into());
+                    }
+                }
+            }
+            let (def_yw, def_rw, def_yg, def_rg) = if id == "essay" {
+                (35.0, 55.0, 14.0, 18.0)
+            } else {
+                (25.0, 40.0, 12.0, 16.0)
+            };
+            if profile.yellow_words.unwrap_or(def_yw) > profile.red_words.unwrap_or(def_rw)
+                || profile.yellow_grade.unwrap_or(def_yg) > profile.red_grade.unwrap_or(def_rg)
+            {
+                return Err("Article profile thresholds are out of order".into());
+            }
         }
     }
     Ok(())
@@ -336,13 +343,7 @@ fn validate_editorial_write(doc: &Value) -> Result<(), String> {
 
 // Write and flush before replacing. std::fs::rename replaces a file on Mac and Windows.
 fn write(path: &Path, value: &str) -> Result<(), String> {
-    use std::io::Write;
-    let tmp = path.with_extension("tmp");
-    let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
-    file.write_all(value.as_bytes())
-        .and_then(|_| file.sync_all())
-        .map_err(|e| e.to_string())?;
-    fs::rename(tmp, path).map_err(|e| e.to_string())
+    crate::storage::atomic_write(path, value)
 }
 fn read(path: &Path) -> Option<Value> {
     let doc: Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
