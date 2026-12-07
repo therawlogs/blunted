@@ -40,7 +40,7 @@ See [the implementation](docs/core-writing-implementation.md),
 and [v2.0.0 release limitations](docs/v2.0-release.md). The owner authorized
 publication with Windows native and independent human acceptance still pending.
 
-**v2.1.0** (release candidate in source) adds selection word counts in the status bar,
+**v2.1.0** adds selection word counts in the status bar,
 interactive Review category count/filter pills, and per-article rule ignoring with
 one-click restoration in Review Options and Settings → Review. It also fixes Settings
 vocabulary inputs, macOS native Print, v2.0 Keep dismissal resets, profile threshold
@@ -73,14 +73,14 @@ highlight means **review**, not wrong. See `docs/clarity.md`.
 
 ## Download & run
 
-Get [blunted v2.0.0](https://useblunted.com/): Mac Apple Silicon DMG or Windows
-x64 installer. The portable `index.html` is included in the private GitHub
-release for repository collaborators. Checksums and publication details are in
-[the v2.0.0 release record](docs/v2.0-release.md).
+Get [blunted v2.1.0](https://www.useblunted.com/): Mac Apple Silicon DMG or Windows
+x64 installer. Checksums, CI artifact links, and publication details are in
+[the v2.1.0 release record](docs/v2.1-release.md).
 
 The Mac app is ad-hoc signed, without Developer ID signing or notarization.
-The Windows installer is unsigned. Compare downloads with the release's
-`SHA256SUMS.txt`. See [Mac details](docs/mac-release.md) and
+The Windows installer is unsigned. Compare downloads against the published
+SHA-256 checksums on [the v2.1 release page](https://www.useblunted.com/release-v2.1.html)
+and in [the v2.1.0 release record](docs/v2.1-release.md). See [Mac details](docs/mac-release.md) and
 [Windows details](docs/win-release.md) for platform limitations.
 
 For portable HTML, download `index.html` and open it locally in your browser.
