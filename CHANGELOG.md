@@ -3,6 +3,55 @@
 All notable changes to blunted will be documented here. Format follows
 (loosely) Keep a Changelog.
 
+## [2.1.0] - 2026-12-07
+
+### Added
+
+- Show live selection word counts (`selected of total words`) in the status bar while
+  text is selected in Write or Review mode.
+- Add interactive category count pills in the Review inspector, synced with Review
+  Options (including `Sentence length`, `Paragraph`, and `Length`), plus subtle
+  category badges in the All notes list.
+- Add a per-article **Ignore rule in article** action on review notes (for Clarity,
+  Structure, and bundled Harper proofreading rules) with one-click restoration lists in
+  Review Options and Settings → Review, and include ignored rules in settings export/import.
+
+### Fixed
+
+- Wire the **Words to ignore** and **Words in my voice** inputs in Settings → Review so
+  edits take effect immediately, deduplicate case-insensitively, cap at 300 entries, and
+  persist with the article.
+- Fix macOS desktop Print by exposing `print()` (`blunted_print`) on the Tauri bridge
+  instead of calling an undefined `invoke` helper.
+- Fix **Reset all dismissal decisions…** to clear v2.0 occurrence-specific `keeps`
+  alongside legacy dismissals.
+- Align Advanced Review Settings threshold validation in the UI with `editorial.js` and
+  `library.rs` (`yellowGrade` 1–30, `redWords` 8–150, `redGrade` 2–35) so out-of-range
+  values are rejected cleanly instead of blocking saves.
+- Route desktop **Export settings…** through the native Save dialog (`saveFile`).
+- Keep presentation-only preference changes (theme, font, size, line spacing, WPM)
+  separate from article saves so they do not rewrite untouched articles or rotate
+  article backups, and eliminate duplicate analysis/save triggers on rule toggles.
+- Preserve distinct exclusion kinds in `scanDocument()` / `mergeRanges()` so fenced
+  code blocks and reference definitions adjacent to headings—as well as inline code,
+  HTML tags, and link destinations inside headings—stay protected from Harper
+  proofreading while Setext headings remain fully excluded from readability counts.
+- Fix passive-voice detection to avoid overlapping duplicate spans (`has been sent` +
+  `been sent`), skip active negative perfects (`hasn't written`) and modal + `-ed`
+  verbs (`will need`, `can proceed`), and catch adverbs before `be`/`been`.
+- Fix adverb/intensifier rule gating so ignoring `adverb` does not silence
+  `intensifier`, and remove the duplicate `in the event that` entry from `SIMPLER`.
+
+### Changed
+
+- Include prior post-v2.0.0 improvements on `main`: engine/bundler/Tauri shell
+  refinements, bounded canonical Undo history, `_italic_` / `__bold__` Read preview
+  support, native `openFile` integration, `targetGrade` up to 35, and smaller Windows
+  NSIS packaging using the WebView2 `downloadBootstrapper`.
+
+See [the v2.1.0 release record](docs/v2.1-release.md) for verification receipts and
+remaining platform/human acceptance gates.
+
 ## [2.0.0] - 2026-11-02
 
 - Add private passage and article notes, a next-step note, explicit saved cuts,

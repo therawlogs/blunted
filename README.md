@@ -40,6 +40,13 @@ See [the implementation](docs/core-writing-implementation.md),
 and [v2.0.0 release limitations](docs/v2.0-release.md). The owner authorized
 publication with Windows native and independent human acceptance still pending.
 
+**v2.1.0** (release candidate in source) adds selection word counts in the status bar,
+interactive Review category count/filter pills, and per-article rule ignoring with
+one-click restoration in Review Options and Settings → Review. It also fixes Settings
+vocabulary inputs, macOS native Print, v2.0 Keep dismissal resets, profile threshold
+validation, desktop settings export, Markdown heading/code proofreading boundaries,
+and passive-voice false positives/duplicates. See [the v2.1.0 release record](docs/v2.1-release.md).
+
 Find (Cmd/Ctrl+F), bold/italic (Cmd/Ctrl+B / Cmd/Ctrl+I), and next/previous
 review note (F2 / Shift+F2) work from the keyboard. New articles start in Write
 mode. Preferences remain available while drafting.

@@ -1,6 +1,6 @@
 [package]
 name = "blunted"
-version = "2.0.0"
+version = "2.1.0"
 description = "blunted — offline article writing with Clear and Essay profiles"
 edition = "2021"
 rust-version = "1.77"
