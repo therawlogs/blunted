@@ -55,6 +55,15 @@
   var MAX_CANONICAL_UNDO = 200;
   var canonicalUndo = [], canonicalUndoIndex = -1, pendingCanonicalEdit = null;
   var activeCatFilter = "all";  // category summary tap-to-filter
+  var lastTotalWords = 0;
+  var PROFILE_RANGES = {
+    targetGrade: [1, 35],
+    yellowWords: [5, 100],
+    redWords: [8, 150],
+    yellowGrade: [1, 30],
+    redGrade: [2, 35],
+    minGradeWords: [5, 100],
+  };
 
   // Register document shortcuts before wiring optional UI controls. A
   // malformed/missing control must not prevent F2 or the other shortcuts
@@ -368,6 +377,7 @@
     outline.textContent = "Outline is unavailable. Your writing is unchanged. Editing again will retry.";
     outline.setAttribute("aria-busy", "false");
     $("findingsView").hidden = true; $("findingsList").textContent = "";
+    if ($("reviewCategories")) { $("reviewCategories").textContent = ""; $("reviewCategories").hidden = true; }
     $("loadMoreNotes").hidden = true; $("sectionLengths").textContent = "";
     ["gradeMain", "gradeSub", "statusGrade", "statusSent", "statusTime", "detailsList", "versionLine", "issueCount", "issuePosition"].forEach(function (id) { $(id).textContent = ""; });
     $("gradeMeter").hidden = true; $("gradeMeterLbl").hidden = true;
@@ -489,10 +499,33 @@
     syncScroll();
   }
 
+  function countProseWords(text) {
+    if (!text) return 0;
+    var matches = String(text).match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*(?:-[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*)*/gu);
+    if (!matches) return 0;
+    var count = 0;
+    for (var i = 0; i < matches.length; i++) {
+      if (/[\p{L}]/u.test(matches[i])) count++;
+    }
+    return count;
+  }
+
+  function updateWordCountDisplay() {
+    var total = lastTotalWords;
+    var start = editor.selectionStart || 0, end = editor.selectionEnd || 0;
+    if (!previewOpen && end > start) {
+      var selected = countProseWords((editor.value || "").slice(start, end));
+      statusWords.textContent = selected + " of " + total + (total === 1 ? " word" : " words");
+    } else {
+      statusWords.textContent = total + (total === 1 ? " word" : " words");
+    }
+  }
+
   function renderScore(r) {
     var m = r.metrics;
     var wc = m.eligibleWords, tw = m.totalWords;
-    statusWords.textContent = tw + (tw === 1 ? " word" : " words");
+    lastTotalWords = tw;
+    updateWordCountDisplay();
     statusSent.textContent = m.proseSentences === 1 ? "1 sentence" : m.proseSentences + " sentences";
     statusTime.textContent = m.readingTime + " read";
     var target = r.config.targetGrade || 8;
@@ -567,28 +600,140 @@
     sentence: "Sentence length", passive: "Passive voice", adverb: "Adverb",
     wordiness: "Wordiness", hedge: "Hedge", simpler: "Simpler word",
     repeated: "Repeated word", paragraph: "Paragraph", length: "Length",
-    todo: "Placeholder",
+    todo: "Placeholder", structure: "Structure",
   };
+
+  var RULE_DISPLAY_LABELS = {
+    passive: "Passive voice",
+    adverb: "Adverbs (-ly)",
+    intensifier: "Intensifiers",
+    wordiness: "Wordiness",
+    filler: "Filler openings",
+    simpler: "Simpler words",
+    repeated: "Repeated words",
+    todo: "Placeholders (TODO)",
+    hedge: "Hedges",
+    "sentence-long-yellow": "Long sentences",
+    "sentence-long-red": "Very long sentences",
+    "heading-gap": "Heading hierarchy",
+    "long-paragraph": "Long paragraphs",
+    "paragraph-long": "Paragraph length summary",
+    "message-paragraphs": "Paragraph count",
+    "character-budget": "Character budget",
+  };
+
+  function ruleLabel(ruleId) {
+    if (!ruleId) return "Unknown rule";
+    if (RULE_DISPLAY_LABELS[ruleId]) return RULE_DISPLAY_LABELS[ruleId];
+    if (ruleId.indexOf("harper:") === 0) {
+      var raw = ruleId.slice(7).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ");
+      return "Proofreading: " + raw;
+    }
+    return ruleId;
+  }
+
+  function restoreIgnoredRule(ruleId) {
+    if (transitioning || closePending || composing || editorialProblem(state)) return;
+    state.ignoredRuleIds = (state.ignoredRuleIds || []).filter(function (id) { return id !== ruleId; });
+    editorialChanged();
+    renderIgnoredRules();
+    runAnalysis();
+    srStatus.textContent = "Restored rule: " + ruleLabel(ruleId) + ".";
+  }
+
+  function renderIgnoredRules() {
+    var rules = state.ignoredRuleIds || [];
+    var reviewBox = $("reviewIgnoredRules"), reviewList = $("reviewIgnoredRulesList");
+    var settingsList = $("settingsIgnoredRulesList"), countEl = $("ignoredRulesCount");
+    if (countEl) countEl.textContent = rules.length ? "(" + rules.length + ")" : "";
+    if (reviewBox) reviewBox.hidden = !rules.length;
+    [reviewList, settingsList].forEach(function (listEl) {
+      if (!listEl) return;
+      listEl.textContent = "";
+      if (!rules.length) {
+        if (listEl === settingsList) {
+          var empty = document.createElement("li");
+          empty.className = "muted";
+          empty.textContent = "No rules are ignored for this article.";
+          listEl.appendChild(empty);
+        }
+        return;
+      }
+      rules.forEach(function (ruleId) {
+        var li = document.createElement("li");
+        var label = document.createElement("span");
+        label.textContent = ruleLabel(ruleId);
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "Restore";
+        btn.setAttribute("aria-label", "Restore rule " + ruleLabel(ruleId));
+        btn.addEventListener("click", function () { restoreIgnoredRule(ruleId); });
+        li.appendChild(label);
+        li.appendChild(btn);
+        listEl.appendChild(li);
+      });
+    });
+  }
+
+  function renderCategoryPills(r, unfilteredList) {
+    var box = $("reviewCategories");
+    if (!box) return;
+    box.textContent = "";
+    if (!unfilteredList.length) {
+      box.hidden = true;
+      return;
+    }
+    var counts = new Map();
+    unfilteredList.forEach(function (item) {
+      var cat = item.category || "structure";
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    });
+    box.hidden = false;
+    function addPill(cat, label, count) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "review-cat-pill";
+      btn.dataset.category = cat;
+      btn.setAttribute("aria-pressed", activeCatFilter === cat ? "true" : "false");
+      btn.textContent = label + " (" + count + ")";
+      btn.addEventListener("click", function () {
+        if (lastAnalysis !== r || r.textRevision !== currentRev) return;
+        activeCatFilter = cat;
+        if ($("categoryFilter")) $("categoryFilter").value = cat;
+        activeNote = null;
+        renderIssues(r);
+        renderBackdrop(editor.value, r);
+      });
+      box.appendChild(btn);
+    }
+    addPill("all", "All", unfilteredList.length);
+    counts.forEach(function (count, cat) {
+      addPill(cat, CAT_LABEL[cat] || "Structure", count);
+    });
+  }
 
   function noteKey(issue) { return issue._dismissalKey || reviewer + ":" + Engine.dismissalKey(issue, editor.value); }
   function currentNotes() { return lastAnalysis ? (lastAnalysis._uiList || []) : []; }
   function renderIssues(r) {
     var focused = document.activeElement;
-    var hadReviewFocus = focused && (focused.id === "applyNote" || focused.id === "dismissNote" || focused.id === "issues");
+    var hadReviewFocus = focused && (focused.id === "applyNote" || focused.id === "dismissNote" || focused.id === "ignoreRuleNote" || focused.id === "issues");
     var proofCategories = ["spelling", "grammar", "repeated", "todo"];
+    var ignoredRules = state.ignoredRuleIds || [];
     var candidates = reviewer === "structure"
-      ? ((r.structure && r.structure.issues) || []).concat(r.issues.filter(function (i) {
-          return ["paragraph", "length"].includes(i.category);
+      ? ((r.structure && r.structure.issues) || []).filter(function (i) {
+          return !ignoredRules.includes(i.ruleId);
+        }).concat(r.issues.filter(function (i) {
+          return ["paragraph", "length"].includes(i.category) && !ignoredRules.includes(i.ruleId);
         }))
       : r.issues.filter(function (i) {
-          return reviewer === "proofread"
+          return !ignoredRules.includes(i.ruleId) && (reviewer === "proofread"
             ? proofCategories.includes(i.category)
-            : !proofCategories.concat(["paragraph", "length"]).includes(i.category);
+            : !proofCategories.concat(["paragraph", "length"]).includes(i.category));
         });
     var english = !(r.metrics.language && r.metrics.language.englishLikely === false);
     var rules = r.config.rules || {};
     function enabled(rule) {
-      return rules[rule] !== false && rules[rule] !== "off" && !(state.ignoredRuleIds || []).includes(rule);
+      return rules[rule] !== false && rules[rule] !== "off" && !ignoredRules.includes(rule);
     }
     var coverage = [];
     if (reviewer === "proofread") {
@@ -597,13 +742,11 @@
       if (english && enabled("repeated")) coverage.push("repeated words");
       if (english && enabled("todo")) coverage.push("placeholders");
     } else if (reviewer === "structure") {
-      coverage = [
-        "heading hierarchy",
-        "paragraph observations",
-        "section lengths",
-        "document length observations",
-        "optional author questions (separate)"
-      ];
+      if (!ignoredRules.includes("heading-gap")) coverage.push("heading hierarchy");
+      if (!ignoredRules.includes("long-paragraph") && !ignoredRules.includes("paragraph-long")) coverage.push("paragraph observations");
+      coverage.push("section lengths");
+      if (!ignoredRules.includes("character-budget") && !ignoredRules.includes("message-paragraphs")) coverage.push("document length observations");
+      coverage.push("optional author questions (separate)");
     } else if (english) {
       [
         ["wordiness", "wordiness"],
@@ -616,7 +759,9 @@
       ].forEach(function (pair) {
         if (enabled(pair[0])) coverage.push(pair[1]);
       });
-      coverage.push("sentence observations");
+      if (!ignoredRules.includes("sentence-long-yellow") || !ignoredRules.includes("sentence-long-red")) {
+        coverage.push("sentence observations");
+      }
     }
     if ($("passCoverage")) {
       $("passCoverage").textContent =
@@ -653,6 +798,7 @@
     var group = $("findingGroup").value || "remaining";
     r._uiList = group === "prompts" ? prompts : group === "dismissed" ? r._dismissed : remaining;
     var unfilteredCount = r._uiList.length;
+    renderCategoryPills(r, r._uiList);
     if (activeCatFilter !== "all") {
       r._uiList = r._uiList.filter(function (i) { return i.category === activeCatFilter; });
     }
@@ -906,6 +1052,27 @@
         srStatus.textContent = group === "dismissed" ? "Finding restored for review." : "Passage kept by your choice.";
       });
       actions.appendChild(dismiss);
+      if (group !== "dismissed" && !issue.prompt && issue.ruleId) {
+        var ignoreRuleBtn = document.createElement("button");
+        ignoreRuleBtn.id = "ignoreRuleNote";
+        ignoreRuleBtn.type = "button";
+        ignoreRuleBtn.textContent = "Ignore rule in article";
+        ignoreRuleBtn.addEventListener("click", function () {
+          if (lastAnalysis !== r || r.textRevision !== currentRev || transitioning || closePending || composing || editorialProblem(state)) return;
+          if (!(state.ignoredRuleIds || []).includes(issue.ruleId)) {
+            state.ignoredRuleIds = (state.ignoredRuleIds || []).concat(issue.ruleId);
+          }
+          editorialChanged();
+          renderIgnoredRules();
+          activeNote = { from: issue.from, ruleId: "", exactText: "" };
+          runAnalysis();
+          issuesEl.focus();
+          var label = ruleLabel(issue.ruleId);
+          copyNote.textContent = "Ignored rule “" + label + "” for this article. Restore it in Options or Settings → Review.";
+          srStatus.textContent = "Ignored rule " + label + " for this article.";
+        });
+        actions.appendChild(ignoreRuleBtn);
+      }
       issuesEl.appendChild(actions);
     }
     if (!$("findingsView").hidden) renderFindings();
@@ -928,6 +1095,10 @@
       b.setAttribute("aria-current", index === selectedIssue ? "true" : "false");
       b.addEventListener("click", function () { closeFindings(); selectIssue(index); });
       li.appendChild(b);
+      var cat = document.createElement("span");
+      cat.className = "finding-cat";
+      cat.textContent = issue.prompt ? "Prompt" : (CAT_LABEL[issue.category] || "Structure");
+      li.appendChild(cat);
       box.appendChild(li);
     });
     $("loadMoreNotes").hidden = list.length <= findingsLimit;
@@ -1260,6 +1431,9 @@
   editor.addEventListener("scroll", syncScroll);
   editor.addEventListener("compositionstart", function () { composing = true; clearTimeout(debounceTimer); });
   editor.addEventListener("compositionend", function () { composing = false; scheduleAnalysis(); });
+  ["select", "keyup", "mouseup", "blur"].forEach(function (type) {
+    editor.addEventListener(type, updateWordCountDisplay);
+  });
   // Click a highlight to jump to its note: the textarea sits above the
   // backdrop, so resolve the caret offset after click and mark the note
   // without moving the caret.
@@ -1314,8 +1488,6 @@
         rules[key] = cb.value === "off" ? false : cb.value;
         persistProfileField("rules", rules);
         updateCustomNote();
-        runAnalysis();
-        scheduleSave();
       });
       lab.appendChild(cb);
       box.appendChild(lab);
@@ -1348,6 +1520,40 @@
     $("customNote").textContent = n ? "Customized (" + n + " override" + (n > 1 ? "s" : "") + ")." : "";
   }
 
+  function parseWordList(raw, limit) {
+    var parts = String(raw || "").split(",");
+    var out = [], seen = new Set(), truncated = false;
+    for (var i = 0; i < parts.length; i++) {
+      var word = parts[i].trim();
+      if (!word) continue;
+      var key = word.toLowerCase();
+      if (seen.has(key)) continue;
+      if (out.length >= limit) { truncated = true; break; }
+      seen.add(key);
+      out.push(word);
+    }
+    return { words: out, truncated: truncated };
+  }
+
+  [["ignoredTerms", "ignored terms"], ["personalWords", "voice words"]].forEach(function (pair) {
+    var field = pair[0], label = pair[1], el = $(field);
+    if (!el) return;
+    function applyVocabulary(normalize) {
+      if (transitioning || closePending || composing || editorialProblem(state)) return;
+      var parsed = parseWordList(el.value, 300);
+      state[field] = parsed.words;
+      if (normalize) {
+        el.value = parsed.words.join(", ");
+        if (parsed.truncated) preferenceStatus("Kept the first 300 " + label + " for this article.");
+      }
+      editorialChanged();
+      if (normalize) runAnalysis();
+      else scheduleAnalysis();
+    }
+    el.addEventListener("input", function () { applyVocabulary(false); });
+    el.addEventListener("change", function () { applyVocabulary(true); });
+  });
+
   // merged Download menu: close the popover after picking a format
   ["btnDownload", "btnDownloadTxt"].forEach(function (id) {
     var b = $(id);
@@ -1363,13 +1569,12 @@
     renderProfileControls();
     updateCustomNote();
     runAnalysis();
-    scheduleSave();
   });
-  ["targetGrade", "yellowWords", "redWords", "yellowGrade", "redGrade", "minGradeWords"].forEach(function (key) {
+  Object.keys(PROFILE_RANGES).forEach(function (key) {
     $(key).addEventListener("change", function (e) {
       var val = Number(e.target.value);
-      var lo = key === "minGradeWords" || key.indexOf("Words") >= 0 ? 5 : 1;
-      var hi = key === "redWords" ? 150 : (key === "redGrade" || key === "targetGrade" ? 35 : 100);
+      var range = PROFILE_RANGES[key];
+      var lo = range[0], hi = range[1];
       var current = activeProfileConfig();
       var invalidPair =
         (key === "yellowWords" && val > current.redWords) ||
@@ -1378,6 +1583,12 @@
         (key === "redGrade" && val < current.yellowGrade);
       if (!Number.isFinite(val) || val < lo || val > hi || invalidPair) {
         renderProfileControls();
+        preferenceStatus(
+          invalidPair
+            ? "Thresholds must stay in order (long ≤ very long; high ≤ very high)."
+            : "Enter a value between " + lo + " and " + hi + ".",
+          true
+        );
         return;
       }
       persistProfileField(key, val);
@@ -1387,7 +1598,7 @@
   $("btnResetMode").addEventListener("click", function () {
     if (prefs.profiles) delete prefs.profiles[prefs.activeProfile];
     captureReviewSettings();
-    renderProfileControls(); runAnalysis(); scheduleSave();
+    renderProfileControls(); runAnalysis();
   });
   $("btnLearnSample").addEventListener("click", function () {
     var text = $("learnSample").value.trim();
@@ -1406,35 +1617,44 @@
     avgLabel.appendChild(acheck); avgLabel.appendChild(document.createTextNode(" Set yellow sentence threshold near sample average (" + avg + " words)")); box.appendChild(avgLabel);
     var accept = document.createElement("button"); accept.type="button"; accept.textContent="Apply selected suggestions"; box.appendChild(accept);
     accept.addEventListener("click", function () {
-      if (wcheck.checked) state.personalWords = Array.from(new Set((state.personalWords || []).concat(candidates))).slice(0,300);
-      if (acheck.checked && avg) persistProfileField("yellowWords", Math.min(activeProfileConfig().redWords, Math.max(10, Math.min(100, avg))));
-      $("personalWords").value = state.personalWords.join(", "); box.textContent="Selected sample suggestions applied."; runAnalysis(); scheduleSave();
+      var persisted = false;
+      if (wcheck.checked) {
+        state.personalWords = Array.from(new Set((state.personalWords || []).concat(candidates))).slice(0, 300);
+        editorialChanged();
+      }
+      if (acheck.checked && avg) {
+        persistProfileField("yellowWords", Math.min(activeProfileConfig().redWords, Math.max(10, Math.min(100, avg))));
+        persisted = true;
+      }
+      $("personalWords").value = state.personalWords.join(", ");
+      box.textContent = "Selected sample suggestions applied.";
+      if (!persisted && wcheck.checked) runAnalysis();
     });
   });
 
   $("fontSize").addEventListener("input", function (e) {
     prefs.fontSize = parseInt(e.target.value, 10) || 16;
-    applyPrefs(); scheduleSave(); schedulePrefs();
+    applyPrefs(); schedulePrefs();
   });
   $("fontFamily").addEventListener("change", function (e) {
     prefs.fontFamily = e.target.value || "serif";
-    applyPrefs(); scheduleSave(); schedulePrefs();
+    applyPrefs(); schedulePrefs();
   });
   $("lineHeight").addEventListener("change", function (e) {
     var lh = parseFloat(e.target.value);
-    if (lh >= 1.2 && lh <= 2.5) { prefs.lineHeight = lh; applyPrefs(); scheduleSave(); schedulePrefs(); }
+    if (lh >= 1.2 && lh <= 2.5) { prefs.lineHeight = lh; applyPrefs(); schedulePrefs(); }
     else e.target.value = String(prefs.lineHeight || 1.8);
   });
   $("optHeader").addEventListener("change", function (e) {
-    prefs.exportHeadline = e.target.checked; if(previewOpen)renderReading($("readingPreview")); scheduleSave(); schedulePrefs();
+    prefs.exportHeadline = e.target.checked; if (previewOpen) renderReading($("readingPreview")); schedulePrefs();
   });
   $("wpm").addEventListener("change", function (e) {
     var v = parseInt(e.target.value, 10);
-    if (v >= 100 && v <= 400) { prefs.wpm = v; runAnalysis(); scheduleSave(); schedulePrefs(); }
+    if (v >= 100 && v <= 400) { prefs.wpm = v; runAnalysis(); schedulePrefs(); }
     else e.target.value = prefs.wpm;
   });
   $("optQuotes").addEventListener("change", function (e) {
-    prefs.includeQuotes = e.target.checked; captureReviewSettings(); runAnalysis(); scheduleSave(); schedulePrefs();
+    prefs.includeQuotes = e.target.checked; captureReviewSettings(); runAnalysis(); schedulePrefs();
   });
   $("optPrivate").addEventListener("change", async function (e) {
     var next=e.target.checked;
@@ -1444,16 +1664,17 @@
       // Finish previously authorized normal writes before private editing begins.
       await saveQueue; persistenceEpoch++; prefs.privateSession=next;
       setSaveState(next ? "Private session — not saved" : "Private session ended — saving enabled according to Autosave");
-      if(!next){scheduleSave();schedulePrefs();}else preferenceStatus("Private session: changes are temporary and are not saved.");
+      if(!next){if(dirty)scheduleSave();schedulePrefs();}else preferenceStatus("Private session: changes are temporary and are not saved.");
     }finally{transitioning=false;setWorkspaceBusy(false);}
   });
   $("optAutoSave").addEventListener("change", function (e) {
     prefs.autosave = e.target.checked;
     if (!prefs.autosave) setSaveState("Autosave off");
-    scheduleSave(); schedulePrefs();
+    else if (dirty) scheduleSave();
+    schedulePrefs();
   });
   $("themeSel").addEventListener("change", function (e) {
-    prefs.theme = e.target.value; applyPrefs(); scheduleSave(); schedulePrefs();
+    prefs.theme = e.target.value; applyPrefs(); schedulePrefs();
   });
   ["spelling", "grammar"].forEach(function (key) {
     $("opt" + key.charAt(0).toUpperCase() + key.slice(1)).addEventListener("change", function (e) {
@@ -1683,16 +1904,31 @@
   $("btnExportSettings").addEventListener("click", function () {
     var data = {
       app: "blunted", version: 2,
-      prefs: presentationPrefs(), reviewSettings: state.reviewSettings, ruleOverrides: state.ruleOverrides, ignoredTerms: state.ignoredTerms, personalWords: state.personalWords,
+      prefs: presentationPrefs(), reviewSettings: state.reviewSettings, ruleOverrides: state.ruleOverrides,
+      ignoredTerms: state.ignoredTerms, personalWords: state.personalWords, ignoredRuleIds: state.ignoredRuleIds,
     };
-    var blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
-    var a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "blunted-settings.json";
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
-    copyNote.textContent = "Downloaded blunted-settings.json. Move it to your other device yourself and Import there.";
+    var serialized = JSON.stringify(data, null, 2);
+    var blob = new Blob([serialized], { type: "application/json;charset=utf-8" });
+    function downloadSettings() {
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "blunted-settings.json";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+      copyNote.textContent = "Downloaded blunted-settings.json. Move it to your other device yourself and Import there.";
+    }
+    if (tauri() && tauri().saveFile) {
+      tauri().saveFile("blunted-settings.json", serialized).then(
+        function (ok) {
+          if (ok === false) copyNote.textContent = "Settings export cancelled.";
+          else copyNote.textContent = "Saved blunted-settings.json. Move it to your other device yourself and Import there.";
+        },
+        downloadSettings
+      );
+      return;
+    }
+    downloadSettings();
   });
 
   $("btnImportSettings").addEventListener("click", function () { $("settingsPick").click(); });
@@ -1713,11 +1949,12 @@
         candidatePrefs.privateSession=prefs.privateSession;
         candidate.ruleOverrides=sanitizeOverrides(data.ruleOverrides);
         for(var field of ["ignoredTerms","personalWords"]){if(data[field]!==undefined && (!Array.isArray(data[field])||data[field].some(function(v){return typeof v!=="string";})))throw new Error("Invalid vocabulary");candidate[field]=(data[field]||[]).slice();}
+        if(data.ignoredRuleIds!==undefined){if(!Array.isArray(data.ignoredRuleIds)||data.ignoredRuleIds.some(function(v){return typeof v!=="string";}))throw new Error("Invalid ignored rules");candidate.ignoredRuleIds=Array.from(new Set(data.ignoredRuleIds));}
         if(data.reviewSettings!==undefined)candidate.reviewSettings=JSON.parse(JSON.stringify(data.reviewSettings));
         else {candidate.reviewSettings={};reviewSettingKeys.forEach(function(k){candidate.reviewSettings[k]=JSON.parse(JSON.stringify(candidatePrefs[k]));});}
         if(Engine.edValidateArticle)Engine.edValidateArticle(candidate);
       } catch(err){copyNote.textContent="That settings file could not be imported — nothing changed.";return;}
-      state=candidate;prefs=candidatePrefs;loadReviewSettings();applyPrefs();renderProfileControls();
+      state=candidate;prefs=candidatePrefs;loadReviewSettings();applyPrefs();renderProfileControls();renderIgnoredRules();
       $("ignoredTerms").value=state.ignoredTerms.join(", ");$("personalWords").value=state.personalWords.join(", ");
       setReview(prefs.review==="write"?"write":"review");editorialChanged();runAnalysis();schedulePrefs();
       copyNote.textContent="Settings imported for this article.";
@@ -1808,9 +2045,9 @@
   });
 
   $("btnPrint").addEventListener("click", function () {
-    if (tauri() && /Mac/.test(navigator.platform)) {
+    if (tauri() && tauri().print && /Mac/.test(navigator.platform)) {
       renderReading($("printDoc"));
-      tauri().invoke("blunted_print").catch(function (e) {
+      tauri().print().catch(function (e) {
         copyNote.textContent = "Print could not open: " + String(e);
       });
     } else {
@@ -1838,12 +2075,14 @@
     activeCatFilter = "all";$("categoryFilter").value="all";
     canonicalUndo=[state.body];canonicalUndoIndex=0;pendingCanonicalEdit=null;
     editor.value = displayText(state.body || "");
+    lastTotalWords = countProseWords(editor.value);
+    updateWordCountDisplay();
     $("docTitle").value = state.title || "";
     $("ignoredTerms").value = (state.ignoredTerms || []).join(", ");
     $("personalWords").value = (state.personalWords || []).join(", ");
     state.modeId = normalizeMode(state.modeId);
     delete state.subject;
-    buildRuleToggles(); updateCustomNote();
+    buildRuleToggles(); updateCustomNote(); renderIgnoredRules();
     updateSampleVisibility();
     dirty = false;
   }
@@ -2604,6 +2843,7 @@
       editor.setSelectionRange(anchor, anchor);
       scrollToOffset(anchor);
     }
+    updateWordCountDisplay();
   }
 
   var readEntryAnchor = 0;
@@ -2613,6 +2853,7 @@
     readEntryAnchor = editor.selectionStart || 0;
     renderReading($("readingPreview"));
     previewOpen = true;
+    updateWordCountDisplay();
     srStatus.textContent = "";
     $("readingPreview").hidden = false;
     editorWrap.hidden = true;
@@ -2884,11 +3125,16 @@
     rememberWorkspace();
   });
   $("resetDismissals").addEventListener("click", function () {
+    if (transitioning || closePending || editorialProblem(state)) return;
     if (!window.confirm("Reset dismissal decisions for this article? All dismissed notes will return.")) return;
+    if (Engine.edEnsure) Engine.edEnsure(state).keeps = [];
     state.dismissedNotes = [];
-    dirty = true;
-    scheduleSave();
-    if (lastAnalysis) renderIssues(lastAnalysis);
+    editorialChanged();
+    if (lastAnalysis) {
+      renderIssues(lastAnalysis);
+      renderBackdrop(editor.value, lastAnalysis);
+    }
+    if (editorialDesk) editorialDesk.render();
     srStatus.textContent = "Dismissal decisions reset.";
   });
 
@@ -3117,6 +3363,7 @@
     // or restoring document fields cannot leave either rule panel empty.
     startupStep(renderProfileControls);
     startupStep(updateCustomNote);
+    startupStep(renderIgnoredRules);
     startupStep(updateSampleVisibility);
     if (wasRecovered) {
       dirty = true; // re-save the recovered draft over the bad main slot
@@ -3159,13 +3406,10 @@
     if (!out.profiles || typeof out.profiles !== "object" || Array.isArray(out.profiles)) out.profiles = {};
     ["clear", "essay"].forEach(function (id) {
       var p = out.profiles[id]; if (!p || typeof p !== "object" || Array.isArray(p)) { delete out.profiles[id]; return; }
-      ["targetGrade", "yellowWords", "redWords", "yellowGrade", "redGrade", "minGradeWords"].forEach(function (k) { if (!Number.isFinite(p[k])) delete p[k]; });
-      if (p.targetGrade < 1 || p.targetGrade > 35) delete p.targetGrade;
-      if (p.minGradeWords < 5 || p.minGradeWords > 100) delete p.minGradeWords;
-      if (p.yellowWords < 5 || p.yellowWords > 100) delete p.yellowWords;
-      if (p.redWords < 8 || p.redWords > 150) delete p.redWords;
-      if (p.yellowGrade < 1 || p.yellowGrade > 30) delete p.yellowGrade;
-      if (p.redGrade < 2 || p.redGrade > 35) delete p.redGrade;
+      Object.keys(PROFILE_RANGES).forEach(function (k) {
+        var r = PROFILE_RANGES[k];
+        if (!Number.isFinite(p[k]) || p[k] < r[0] || p[k] > r[1]) delete p[k];
+      });
       if (p.rules && typeof p.rules === "object" && !Array.isArray(p.rules)) {
         var clean = {}; KNOWN_RULES.concat(["hedge"]).forEach(function (k) { var v=p.rules[k]; if (v === true || v === false || v === "normal" || v === "strict" || (k === "hedge" && (v === "off" || v === "note"))) clean[k]=v; }); p.rules=clean;
       } else delete p.rules;

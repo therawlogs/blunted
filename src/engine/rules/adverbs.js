@@ -7,6 +7,7 @@ const LY_EXCEPTIONS = new Set((
 ).split(/\s+/));
 
 const INTENSIFIERS = ["very", "really", "extremely", "quite", "highly", "deeply", "truly", "utterly", "totally", "completely", "absolutely", "simply", "merely", "rather"];
+const INTENSIFIER_SET = new Set(INTENSIFIERS);
 // "just/well/fast/hard" are NOT blanket-flagged.
 const SELECTED_VAGUE = new Set(["very", "really", "extremely", "quite"]);
 
@@ -19,7 +20,7 @@ export function findAdverbs(tokens, mode) {
   for (const t of tokens) {
     if (!t.eligible) continue;
     const w = t.text.toLowerCase();
-    if (intensMode === true && INTENSIFIERS.includes(w)) {
+    if (intensMode === true && INTENSIFIER_SET.has(w)) {
       out.push({ from: t.from, to: t.to, kind: "intensifier", word: t.text });
       continue;
     }
@@ -28,7 +29,7 @@ export function findAdverbs(tokens, mode) {
       continue;
     }
     if (!adverbOn) continue;
-    if (intensMode !== true && INTENSIFIERS.includes(w) && intensMode !== "selected") continue;
+    if (intensMode !== true && INTENSIFIER_SET.has(w) && intensMode !== "selected") continue;
     if (w.endsWith("ly") && w.length > 4 && !LY_EXCEPTIONS.has(w)) {
       out.push({ from: t.from, to: t.to, kind: "adverb", word: t.text });
     }

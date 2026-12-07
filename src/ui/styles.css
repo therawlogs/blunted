@@ -541,6 +541,30 @@ body[data-preview="true"] #docTitle {
   margin-left: auto;
 }
 
+.review-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 0 4px;
+}
+
+.review-cat-pill {
+  min-height: 32px;
+  padding: 4px 9px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.review-cat-pill[aria-pressed="true"] {
+  color: var(--ink);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  font-weight: 600;
+}
+
 #issuePosition {
   font-size: 12px;
   color: var(--muted);
@@ -595,12 +619,57 @@ body[data-preview="true"] #docTitle {
   margin: 8px 0;
 }
 
+#findingsList li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
 #findingsList button {
   display: block;
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   text-align: left;
+  font-size: 13px;
+}
+
+.finding-cat {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ignored-rules {
+  margin-top: 16px;
+}
+
+.ignored-rules-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: grid;
+  gap: 6px;
+}
+
+.ignored-rules-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
   border-bottom: 1px solid var(--line);
   font-size: 13px;
+}
+
+.ignored-rules-list li button {
+  min-height: 36px;
+  padding: 4px 10px;
+  font-size: 12px;
+  border: 1px solid var(--line);
+  color: var(--accent);
+  white-space: nowrap;
 }
 
 #loadMoreNotes {
@@ -1445,8 +1514,15 @@ dialog::backdrop {
   }
 
   .desk-excerpt,
-  .desk-insertion-preview {
+  .desk-insertion-preview,
+  .review-cat-pill,
+  .ignored-rules-list li button {
     border-color: CanvasText;
+  }
+
+  .review-cat-pill[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 

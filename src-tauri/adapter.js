@@ -39,6 +39,7 @@
     savePrefs: function (prefs) { return core.invoke("blunted_save_prefs", { prefs: prefs }); },
     clearAll: function () { return core.invoke("blunted_clear"); },
     copyText: function (text) { return core.invoke("blunted_copy", { text: text }); },
+    print: function () { return core.invoke("blunted_print"); },
     saveFile: function (name, content) {
       return core.invoke("blunted_save_as", { name: name, content: content });
     },

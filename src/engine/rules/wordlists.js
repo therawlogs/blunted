@@ -36,7 +36,6 @@ export const SIMPLER = [
   { from: "prior to", to: "before" },
   { from: "commence", to: "start" },
   { from: "subsequent to", to: "after" },
-  { from: "in the event that", to: "if" },
   { from: "purchase", to: "buy" },
   { from: "assistance", to: "help" },
   { from: "demonstrate", to: "show" },

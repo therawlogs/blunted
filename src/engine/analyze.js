@@ -131,7 +131,7 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
       }
     }
     // adverbs / intensifiers
-    if ((modeCfg.rules.adverb || modeCfg.rules.intensifier) && !ignoredRules.has("adverb")) {
+    if ((modeCfg.rules.adverb && !ignoredRules.has("adverb")) || (modeCfg.rules.intensifier && !ignoredRules.has("intensifier"))) {
       for (const r of findAdverbs(tokens, modeCfg)) {
         if (!allow(r.kind === "intensifier" ? "intensifier" : "adverb", r.from, r.to, r.word)) continue;
         issues.push(makeIssue({
@@ -345,12 +345,14 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
 
 function excludedFully(ranges, from, to) {
   if (from >= to) return true;
-  // fully excluded if every char is inside some excluded range
-  // approximate: sentence's word tokens all excluded AND no eligible tokens
+  let covered = from;
   for (const r of ranges) {
-    if (from >= r.from && to <= r.to) return true;
+    if (r.to <= covered) continue;
+    if (r.from > covered) return false;
+    covered = Math.max(covered, r.to);
+    if (covered >= to) return true;
   }
-  return false;
+  return covered >= to;
 }
 
 function preserveCase(orig, repl) {

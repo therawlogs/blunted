@@ -259,3 +259,34 @@ test('Structure paragraph split uses the preview and save contract',async()=>{
  await buttons(h.get('issues')).find(b=>b.id==='applyNote').fire('click');await h.timers(800);
  assert.equal(h.get('editor').value,expected);assert.equal(h.saved.at(-1).body,expected);
 });
+
+test('Ignore rule in article suppresses Harper proofreading rules and restores them cleanly',async()=>{
+ const proofreader={
+  check:async request=>request.ignoredRuleIds.includes('harper:SpellCheck')?[]:[spellingIssue(request.text)],
+  reset(){},
+ };
+ const h=await harness({docs:[article('one','I recieve it.')],proofreader});
+ await h.click('viewReview');
+ h.get('reviewerSel').value='proofread';await h.get('reviewerSel').fire('change');
+ assert.equal(h.get('issueCount').textContent,'(1)');
+ await buttons(h.get('issues')).find(b=>b.id==='ignoreRuleNote').fire('click');await h.timers(800);
+ assert.equal(h.get('issueCount').textContent,'(0)');
+ assert.deepEqual(h.saved.at(-1).ignoredRuleIds,['harper:SpellCheck']);
+ assert.match(h.get('reviewIgnoredRulesList').textContent,/Proofreading: Spell Check/);
+ await buttons(h.get('reviewIgnoredRulesList'))[0].fire('click');await h.timers(800);
+ assert.equal(h.get('issueCount').textContent,'(1)');
+ assert.deepEqual(h.saved.at(-1).ignoredRuleIds,[]);
+});
+
+test('analysis failure clears and hides review category pills',async()=>{
+ const h=await harness({worker:true});
+ const w=h.workers[0];let req=w.requests.at(-1);let r=analyze(req);r.structure=writer.structureReport(req.text);
+ w.onmessage({data:{ok:true,rev:req.textRevision,result:r}});
+ await h.input('editor','We utilize this method.');await h.timers(150);
+ req=w.requests.at(-1);r=analyze(req);r.structure=writer.structureReport(req.text);
+ w.onmessage({data:{ok:true,rev:req.textRevision,result:r}});
+ await h.click('viewReview');assert.equal(h.get('reviewCategories').hidden,false);
+ w.onmessage({data:{ok:false,rev:req.textRevision,error:'failure'}});
+ assert.equal(h.get('reviewCategories').hidden,true);
+ assert.equal(h.get('reviewCategories').textContent,'');
+});

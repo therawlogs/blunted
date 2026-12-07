@@ -47,15 +47,21 @@ export function scanDocument(text) {
     const stripped = line.replace(/\r?\n$/, "");
     // ATX headings: # .. ######
     const hm = stripped.match(/^\s{0,3}#{1,6}\s+\S/);
-    if (hm && !isInside(text, excluded, start)) {
+    if (hm && !isInsideNonHeading(excluded, start)) {
       headings.push({ from: start, to: start + line.length, kind: "heading" });
       push(start, start + line.length, "heading");
+      const tagReH = /<[^<>\n]+>/g;
+      let tmh;
+      while ((tmh = tagReH.exec(line)) !== null) {
+        const a = start + tmh.index, b = a + tmh[0].length;
+        if (!isInsideNonHeading(excluded, a)) push(a, b, "html-tag");
+      }
       prevProseLine = null;
       continue;
     }
     // Setext underline (=== / ---) vs horizontal rule (---)
     if (/^\s{0,3}(=+|-+)\s*$/.test(stripped) && stripped.trim().length > 0) {
-      if (!isInside(text, excluded, start)) {
+      if (!isInsideNonHeading(excluded, start)) {
         if (prevProseLine) {
           headings.push({ from: prevProseLine.from, to: start + line.length, kind: "heading" });
           push(prevProseLine.from, prevProseLine.to, "heading");
@@ -69,7 +75,7 @@ export function scanDocument(text) {
     }
     // Thematic breaks with * or _
     if (/^\s{0,3}(?:\*{3,}|_{3,})\s*$/.test(stripped)) {
-      if (!isInside(text, excluded, start)) push(start, start + line.length, "hr");
+      if (!isInsideNonHeading(excluded, start)) push(start, start + line.length, "hr");
       prevProseLine = null;
       continue;
     }
@@ -83,7 +89,7 @@ export function scanDocument(text) {
     }
     // Reference definitions: [label]: url "title"
     if (/^\s{0,3}\[[^\]]+\]:\s*\S/.test(stripped)) {
-      if (!isInside(text, excluded, start)) push(start, start + line.length, "ref-def");
+      if (!isInsideNonHeading(excluded, start)) push(start, start + line.length, "ref-def");
       prevProseLine = null;
       continue;
     }
@@ -92,9 +98,9 @@ export function scanDocument(text) {
     let tm;
     while ((tm = tagRe.exec(line)) !== null) {
       const a = start + tm.index, b = a + tm[0].length;
-      if (!isInside(text, excluded, a)) push(a, b, "html-tag");
+      if (!isInsideNonHeading(excluded, a)) push(a, b, "html-tag");
     }
-    prevProseLine = stripped.trim().length > 0 && !isInside(text, excluded, start)
+    prevProseLine = stripped.trim().length > 0 && !isInsideNonHeading(excluded, start)
       ? { from: start, to: start + line.length }
       : null;
   }
@@ -103,7 +109,7 @@ export function scanDocument(text) {
   // Must run after fenced/inline exclusion check per-match.
   const linkRe = /\[([^\]\n]*)\]\(([^)\n]*)\)/g;
   while ((m = linkRe.exec(text)) !== null) {
-    if (isInside(text, excluded, m.index)) continue;
+    if (isInsideNonHeading(excluded, m.index)) continue;
     const full = m[0];
     const labelStart = m.index + 1;
     const parenIdx = m.index + full.indexOf("](");
@@ -118,12 +124,12 @@ export function scanDocument(text) {
   // 5. Bare URLs: https?://... and www....
   const urlRe = /\b(?:https?:\/\/|www\.)[^\s<>\]\)`]+/g;
   while ((m = urlRe.exec(text)) !== null) {
-    if (!isInside(text, excluded, m.index)) push(m.index, m.index + m[0].length, "url");
+    if (!isInsideNonHeading(excluded, m.index)) push(m.index, m.index + m[0].length, "url");
   }
   // Autolinks <https://...>
   const autoRe = /<(https?:\/\/[^<>\s]+)>/g;
   while ((m = autoRe.exec(text)) !== null) {
-    if (isInside(text, excluded, m.index)) continue;
+    if (isInsideNonHeading(excluded, m.index)) continue;
     push(m.index, m.index + 1, "html-tag");
     push(m.index + m[0].length - 1, m.index + m[0].length, "html-tag");
   }
@@ -134,6 +140,14 @@ export function scanDocument(text) {
 
 function isInside(text, ranges, idx) {
   for (const r of ranges) if (idx >= r.from && idx < r.to) return true;
+  return false;
+}
+
+function isInsideNonHeading(ranges, idx) {
+  for (const r of ranges) {
+    if (r.kind === "heading" || r.kind === "heading-underline") continue;
+    if (idx >= r.from && idx < r.to) return true;
+  }
   return false;
 }
 
@@ -153,13 +167,23 @@ export function rangeOverlap(ranges, from, to) {
 
 function mergeRanges(ranges) {
   if (!ranges.length) return ranges;
-  const out = [ranges[0]];
-  for (let i = 1; i < ranges.length; i++) {
-    const last = out[out.length - 1];
-    const cur = ranges[i];
+  const byKind = new Map();
+  for (const cur of ranges) {
+    let list = byKind.get(cur.kind);
+    if (!list) {
+      list = [{ ...cur }];
+      byKind.set(cur.kind, list);
+      continue;
+    }
+    const last = list[list.length - 1];
     if (cur.from <= last.to) {
       last.to = Math.max(last.to, cur.to);
-    } else out.push({ ...cur });
+    } else {
+      list.push({ ...cur });
+    }
   }
+  const out = [];
+  for (const list of byKind.values()) out.push(...list);
+  out.sort((a, b) => a.from - b.from || a.to - b.to);
   return out;
 }

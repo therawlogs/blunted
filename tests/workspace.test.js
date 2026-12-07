@@ -203,3 +203,123 @@ test('Read preview renders _italic_ and __bold__ while keeping snake_case words 
  assert.match(p.textContent,/foo_bar_baz/);
  assert.equal(p.children.filter(n=>n.tagName==='EM').length,1);
 });
+
+test('ignoredTerms and personalWords inputs update analysis, persist with article, and cap at 300 entries',async()=>{
+ const h=await harness({docs:[article('one','We utilize this method and commence soon.')]});
+ await h.click('viewReview');assert.equal(h.get('issueCount').textContent,'(2)');
+ await h.input('ignoredTerms','utilize');await h.timers(150);await h.timers(800);
+ assert.equal(h.get('issueCount').textContent,'(1)');assert.deepEqual(h.saved.at(-1).ignoredTerms,['utilize']);
+ h.get('personalWords').value='commence, COMMENCE, ';await h.get('personalWords').fire('change');await h.timers(800);
+ assert.equal(h.get('issueCount').textContent,'(0)');assert.deepEqual(h.saved.at(-1).personalWords,['commence']);
+ assert.equal(h.get('personalWords').value,'commence');
+ h.get('ignoredTerms').value=Array.from({length:310},(_,i)=>'term'+i).join(', ');
+ await h.get('ignoredTerms').fire('change');
+ assert.equal(h.get('ignoredTerms').value.split(', ').length,300);
+ assert.match(h.get('preferencesStatus').textContent,/first 300/);
+});
+
+test('btnPrint uses tauri().print() on macOS and adapter.js exposes print invoking blunted_print',async()=>{
+ let printed=0;const h=await harness();
+ h.bridge.print=async()=>{printed++;};
+ await h.click('btnPrint');assert.equal(printed,1);
+ const invoked=[];const adapterSrc=readFileSync(new URL('../src-tauri/adapter.js',import.meta.url),'utf8');
+ const adapterWin={__TAURI__:{core:{invoke:async(cmd)=>{invoked.push(cmd);}}}};
+ vm.runInNewContext(adapterSrc,{window:adapterWin,document:{getElementById(){return null;}}});
+ await adapterWin.__BLUNTED_TAURI__.print();
+ assert.deepEqual(invoked,['blunted_print']);
+});
+
+test('resetDismissals clears v2 editorial keeps as well as legacy dismissedNotes',async()=>{
+ const h=await harness({docs:[article('one','We utilize this method.')]});
+ await h.click('viewReview');assert.equal(h.get('issueCount').textContent,'(1)');
+ await buttons(h.get('issues')).find(b=>b.textContent==='Keep this').fire('click');await h.timers(800);
+ assert.equal(h.get('issueCount').textContent,'(0)');assert.equal(h.saved.at(-1).editorial.keeps.length,1);
+ await h.click('resetDismissals');await h.timers(800);
+ assert.equal(h.get('issueCount').textContent,'(1)');assert.equal(h.saved.at(-1).editorial.keeps.length,0);
+ assert.match(h.get('issues').textContent,/utilize/);
+});
+
+test('out-of-range profile thresholds are rejected cleanly without blocking article saves',async()=>{
+ const h=await harness({docs:[article('one','Body text.')]});
+ for(const [id,bad,expected] of [['yellowGrade','31',12],['redWords','6',40],['redGrade','1',16],['yellowWords','50',25]]){
+  h.get(id).value=bad;await h.get(id).fire('change');
+  assert.equal(h.get(id).value,expected,id+' should revert');
+  assert.equal(h.get('preferencesStatus').attrs['data-failed'],'true');
+ }
+ await h.input('editor','Body text edited after rejected thresholds.');await h.timers(800);
+ assert.equal(h.saved.at(-1).body,'Body text edited after rejected thresholds.');
+ assert.doesNotMatch(h.get('statusSave').textContent,/blocked/i);
+});
+
+test('btnExportSettings uses native saveFile on desktop and preserves ignoredRuleIds across export/import',async()=>{
+ const doc=article('one','We utilize this method.');doc.ignoredRuleIds=['passive'];
+ const h=await harness({docs:[doc]});
+ await h.click('btnExportSettings');
+ const exported=h.files.find(f=>f.name==='blunted-settings.json');assert.ok(exported);
+ const parsed=JSON.parse(exported.content);assert.deepEqual(parsed.ignoredRuleIds,['passive']);
+ parsed.ignoredRuleIds=['simpler'];
+ h.get('settingsPick').files=[{content:JSON.stringify(parsed)}];await h.get('settingsPick').fire('change');
+ await h.click('viewReview');assert.equal(h.get('issueCount').textContent,'(0)');
+});
+
+test('presentation-only preference changes save prefs without rewriting an untouched article',async()=>{
+ const h=await harness({docs:[article('one','Untouched prose.')]});
+ h.get('themeSel').value='dark';await h.get('themeSel').fire('change');
+ h.get('fontSize').value='19';await h.get('fontSize').fire('input');
+ h.get('fontFamily').value='mono';await h.get('fontFamily').fire('change');
+ await h.timers(1000);
+ assert.equal(h.prefsSaved.at(-1).theme,'dark');assert.equal(h.prefsSaved.at(-1).fontSize,19);
+ assert.equal(h.saved.length,0,'presentation preference edits must not rewrite untouched articles');
+});
+
+test('selection word count updates in the status bar and restores total words when collapsed or in Read',async()=>{
+ const h=await harness({docs:[article('one','One two three four five.')]});
+ assert.equal(h.get('statusWords').textContent,'5 words');
+ const ed=h.get('editor');ed.setSelectionRange(0,7);await ed.fire('select');
+ assert.equal(h.get('statusWords').textContent,'2 of 5 words');
+ await h.click('viewPreview');assert.equal(h.get('statusWords').textContent,'5 words');
+ await h.click('viewWrite');assert.equal(h.get('statusWords').textContent,'2 of 5 words');
+ ed.setSelectionRange(7,7);await ed.fire('mouseup');
+ assert.equal(h.get('statusWords').textContent,'5 words');
+});
+
+test('review category pills show counts, filter notes, sync categoryFilter, and render finding-cat badges',async()=>{
+ const h=await harness({docs:[article('one','The report was written in order to utilize the method.')]});
+ await h.click('viewReview');
+ const pills=buttons(h.get('reviewCategories'));
+ assert.equal(h.get('reviewCategories').hidden,false);
+ assert.equal(pills[0].textContent,'All (3)');
+ const simplerPill=pills.find(b=>b.dataset.category==='simpler');assert.ok(simplerPill);
+ assert.equal(simplerPill.textContent,'Simpler word (1)');
+ await simplerPill.fire('click');await ticks();
+ assert.equal(h.get('categoryFilter').value,'simpler');
+ assert.equal(h.get('issuePosition').textContent,'1 / 1');
+ assert.match(h.get('issues').textContent,/utilize/);
+ await h.click('allNotes');
+ const firstLi=h.get('findingsList').children[0];
+ assert.equal(firstLi.children[0].textContent,'utilize');
+ assert.equal(firstLi.children[1].className,'finding-cat');
+ assert.equal(firstLi.children[1].textContent,'Simpler word');
+});
+
+test('Ignore rule in article suppresses Clarity and Structure rules and Restore re-enables them',async()=>{
+ const h=await harness({docs:[article('one','# Title\n\n### Skipped\n\nWe utilize tools and utilize methods.')]});
+ await h.click('viewReview');assert.equal(h.get('issueCount').textContent,'(2)');
+ await buttons(h.get('issues')).find(b=>b.id==='ignoreRuleNote').fire('click');await h.timers(800);
+ assert.equal(h.get('issueCount').textContent,'(0)');
+ assert.deepEqual(h.saved.at(-1).ignoredRuleIds,['simpler']);
+ assert.equal(h.get('reviewIgnoredRules').hidden,false);
+ assert.match(h.get('reviewIgnoredRulesList').textContent,/Simpler words/);
+ assert.equal(h.get('ignoredRulesCount').textContent,'(1)');
+ await buttons(h.get('reviewIgnoredRulesList'))[0].fire('click');await h.timers(800);
+ assert.equal(h.get('issueCount').textContent,'(2)');
+ assert.deepEqual(h.saved.at(-1).ignoredRuleIds,[]);
+ assert.equal(h.get('reviewIgnoredRules').hidden,true);
+ h.get('reviewerSel').value='structure';await h.get('reviewerSel').fire('change');
+ assert.equal(h.get('issueCount').textContent,'(1)');
+ await buttons(h.get('issues')).find(b=>b.id==='ignoreRuleNote').fire('click');await h.timers(800);
+ assert.equal(h.get('issueCount').textContent,'(0)');
+ assert.deepEqual(h.saved.at(-1).ignoredRuleIds,['heading-gap']);
+ await buttons(h.get('settingsIgnoredRulesList'))[0].fire('click');await h.timers(800);
+ assert.equal(h.get('issueCount').textContent,'(1)');
+});

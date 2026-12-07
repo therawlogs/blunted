@@ -168,3 +168,65 @@ test("capitalized May in date contexts does not flag as hedge while modal may/Ma
   const modalStart = analyze({ text: "May we suggest a simpler approach?" });
   assert.ok(modalStart.issues.some((i) => i.ruleId === "hedge" && i.exactText === "May"), "sentence-initial modal May should flag");
 });
+
+test("markdown exclusions keep adjacent heading and code kinds distinct and protect code/links inside headings", async () => {
+  const { scanDocument } = await import("../src/engine/markdown.js");
+  const adjacent = "# Heading\n```js\nconst x = 1;\n```\n";
+  const scanned = scanDocument(adjacent);
+  assert.ok(scanned.excludedRanges.some((r) => r.kind === "heading" && adjacent.slice(r.from, r.to) === "# Heading\n"));
+  assert.ok(scanned.excludedRanges.some((r) => r.kind === "fenced-code" && adjacent.slice(r.from, r.to).includes("const x = 1;")));
+
+  const inHeading = "# Check `code` and [link](https://example.test/path)\n\nBody sentence.";
+  const scannedHeading = scanDocument(inHeading);
+  assert.ok(scannedHeading.excludedRanges.some((r) => r.kind === "inline-code" && inHeading.slice(r.from, r.to) === "`code`"));
+  assert.ok(scannedHeading.excludedRanges.some((r) => r.kind === "link-destination" && inHeading.slice(r.from, r.to) === "https://example.test/path"));
+
+  const setext = "Setext Heading\n==============\n\nBody text here.";
+  const r = analyze({ text: setext });
+  assert.equal(r.metrics.eligibleWords, 3);
+  assert.equal(r.metrics.proseSentences, 1);
+});
+
+test("passive voice emits single non-overlapping spans and avoids modal and negative-perfect false positives", () => {
+  for (const [sentence, expected] of [
+    ["It has been sent.", "has been sent"],
+    ["It is being reviewed.", "is being reviewed"],
+    ["It will be approved.", "will be approved"],
+    ["It could have been written.", "could have been written"],
+    ["It has not been written.", "has not been written"],
+    ["It will never be approved.", "will never be approved"],
+    ["It might get delayed.", "might get delayed"],
+  ]) {
+    const passives = analyze({ text: sentence }).issues.filter((i) => i.ruleId === "passive");
+    assert.equal(passives.length, 1, sentence);
+    assert.equal(passives[0].exactText, expected, sentence);
+  }
+  for (const active of [
+    "She hasn't written the report.",
+    "She hasn’t written the report.",
+    "We will need more time.",
+    "They can proceed carefully.",
+    "It should succeed soon.",
+    "We may exceed the budget.",
+    "The room is crowded.",
+    "The guide is outdated.",
+  ]) {
+    const passives = analyze({ text: active }).issues.filter((i) => i.ruleId === "passive");
+    assert.equal(passives.length, 0, active);
+  }
+});
+
+test("ignoring adverb does not suppress intensifier and 'in the event that' is not duplicated", () => {
+  const onlyIntensifier = analyze({ text: "It moved quickly and felt very clear.", ignoredRuleIds: ["adverb"] });
+  assert.ok(!onlyIntensifier.issues.some((i) => i.ruleId === "adverb"));
+  assert.ok(onlyIntensifier.issues.some((i) => i.ruleId === "intensifier" && i.exactText === "very"));
+
+  const onlyAdverb = analyze({ text: "It moved quickly and felt very clear.", ignoredRuleIds: ["intensifier"] });
+  assert.ok(onlyAdverb.issues.some((i) => i.ruleId === "adverb" && i.exactText === "quickly"));
+  assert.ok(!onlyAdverb.issues.some((i) => i.ruleId === "intensifier"));
+
+  const phrase = analyze({ text: "In the event that we meet, bring notes." });
+  const matches = phrase.issues.filter((i) => i.exactText.toLowerCase() === "in the event that");
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].ruleId, "wordiness");
+});
