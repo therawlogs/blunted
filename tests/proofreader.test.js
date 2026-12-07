@@ -77,3 +77,13 @@ test('punctuation insertion is presented as a guarded replacement', async () => 
   assert.equal(text.slice(0, edit.from) + edit.replacement + text.slice(edit.to), 'Hello, world. This is a example.');
   assert.equal(comma.fix.consumeAdjacentSpace, false);
 });
+
+test('fenced code and ref-defs adjacent to a heading and inline code/links inside headings stay protected', async () => {
+  const text = '# A Example Heading\n```js\nconst quuxcode = "teh";\n```\n\n# Second Heading\n[ref]: https://quuxurl.test/a-example\n\n# Check `quuxinline` and [link](https://quuxurl.test/teh)\n\nBody with recieve.';
+  const issues = await checkEnglish({text});
+  assert.ok(issues.some(i => i.ruleId === 'harper:AnA' && i.from < text.indexOf('```')), 'heading prose should still be checked');
+  assert.ok(issues.some(i => i.exactText === 'recieve' && i.from > text.indexOf('Body with')), 'body prose after headings should be checked');
+  assert.ok(!issues.some(i => i.from >= text.indexOf('```js') && i.to <= text.indexOf('```\n\n') + 3), 'fenced code immediately after heading must stay protected');
+  assert.ok(!issues.some(i => i.from >= text.indexOf('[ref]:') && i.to <= text.indexOf('a-example') + 9), 'reference definition immediately after heading must stay protected');
+  assert.ok(!issues.some(i => i.exactText.includes('quuxinline') || i.exactText.includes('quuxurl')), 'inline code and link destination inside heading must stay protected');
+});
