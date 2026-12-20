@@ -1,8 +1,9 @@
 # Third-party notices
 
-`dist/index.html` (the portable app) contains original blunted code and the
-bundled Harper spelling/grammar engine and dictionary. It has no external fonts
-or runtime downloads.
+`dist/index.html` (the portable app) contains original blunted code (licensed
+under [`MITNC-1.0`](LICENSE)) and the bundled Harper spelling/grammar engine
+and dictionary (Apache-2.0). Third-party components retain their respective
+licenses. It has no external fonts or runtime downloads.
 
 ## Bundled in the portable and desktop app
 

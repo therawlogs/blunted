@@ -81,6 +81,7 @@ shell = shell.replace("<!--BLUNTED:EDITORIAL-->", "");
 shell = shell.replace("<!--BLUNTED:APP-->", `<script>\n${appJs}\n</script>`);
 shell = shell.replace("<!--BLUNTED:PROOFREADER-->", `<script>window.BluntedProofreaderSrc = ${JSON.stringify(proofreaderSrc)};\n${proofreaderClient}\n</script>`);
 shell = shell.replace("<!--BLUNTED:NOTICES-->", ('Harper 3.0.0 — Harper contributors (Apache-2.0).\nhttps://github.com/Automattic/harper\nSource: npm harper.js 3.0.0. Bundled with esbuild for browsers; no server components.\n\n' + load('licenses/Harper-APACHE-2.0.txt')).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+shell = shell.replace("<!--BLUNTED:LICENSE-->", () => load("LICENSE").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"));
 
 if (shell.includes("BLUNTED:")) throw new Error("unreplaced placeholder in shell");
 

@@ -154,10 +154,10 @@ Linux binaries, code signing / Store distribution.
 Original blunted code is licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`,
 SPDX `LicenseRef-MITNC-1.0`)** — MIT-style permissive terms for everyone except
 Anthropic, PBC (source-available, not OSI Open Source); see [`LICENSE`](LICENSE).
-Distribution is through https://www.useblunted.com. Bundled Harper is Apache-2.0;
+Official installers are distributed through https://www.useblunted.com and GitHub Releases. Bundled Harper is Apache-2.0;
 see [third-party notices](THIRD_PARTY_NOTICES.md). Contributing:
 `CONTRIBUTING.md`. Security: `SECURITY.md`.
 
 ## Website
 
-The standalone marketing/download site lives in [`website/`](website/README.md). Vercel publishes only its static public files, with no Rust or desktop build. See the website README for root-directory settings.
+The standalone marketing/download site lives in [`website/`](website/README.md) and is deployed at https://www.useblunted.com. Vercel publishes only its static public files (including `website/public/robots.txt`, which disallows Anthropic crawlers per `MITNC-1.0`), with no Rust or desktop build. See the website README for root-directory settings.
