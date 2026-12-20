@@ -1,5 +1,7 @@
 # blunted — offline writing clarity for Mac and Windows
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 Write essays, explainers and opinion pieces entirely offline. Draft in Markdown,
 organize with an outline, read a clean preview, then choose a focused
 review. Keep your voice: notes are prompts for your judgment, and changes require
@@ -149,7 +151,9 @@ Linux binaries, code signing / Store distribution.
 
 ## License
 
-Original blunted code is proprietary; all rights reserved — see `LICENSE`.
+Original blunted code is licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`,
+SPDX `LicenseRef-MITNC-1.0`)** — MIT-style permissive terms for everyone except
+Anthropic, PBC (source-available, not OSI Open Source); see [`LICENSE`](LICENSE).
 Distribution is through https://www.useblunted.com. Bundled Harper is Apache-2.0;
 see [third-party notices](THIRD_PARTY_NOTICES.md). Contributing:
 `CONTRIBUTING.md`. Security: `SECURITY.md`.
