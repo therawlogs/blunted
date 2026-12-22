@@ -72,10 +72,10 @@ try {
     for (let i = 0; i < articleWords.length; i += 100) paragraphs.push(articleWords.slice(i, i + 100).join(' '));
     const prose = paragraphs.join('\n\n');
     await evaluate(`(() => { const e = document.getElementById('editor'); e.value = ${JSON.stringify(prose)}; e.dispatchEvent(new Event('input', { bubbles: true })); e.focus(); e.setSelectionRange(e.value.length, e.value.length); window.typingSamples = []; })()`);
-    // Include the bundled offline grammar engine, including its cold setup.
+    // Wait for analysis and status metrics to settle before measuring typing latency.
     for (let attempt = 0; attempt < 300; attempt++) {
-      if (await evaluate('document.getElementById("proofreadingStatus").textContent.includes("checked offline.")')) break;
-      if (attempt === 299) throw new Error('Offline proofreading did not settle before measurement.');
+      if (await evaluate(`parseInt(document.getElementById("statusWords").textContent, 10) >= ${words}`)) break;
+      if (attempt === 299) throw new Error('Document analysis did not settle before measurement.');
       await delay(100);
     }
     for (let i = 0; i < 40; i++) {
@@ -95,7 +95,7 @@ try {
     builtHtmlSha256: createHash('sha256').update(readFileSync(html)).digest('hex'),
     workingTreeDiffSha256: execFileSync('sh', ['-c', 'git diff -- src scripts/build.mjs | shasum -a 256'], { encoding: 'utf8' }).trim().split(' ')[0],
     environment: { platform: platform(), kernel: release(), cpu: cpus()[0]?.model, logicalCpus: cpus().length, memoryBytes: totalmem(), node: process.version, browser: await cdp('Browser.getVersion'), viewport: await evaluate('({width: innerWidth, height: innerHeight, devicePixelRatio})') },
-    method: 'Fresh disposable Chromium headless profile; portable build; Write view; bundled Harper spelling/grammar and autosave enabled; 100-word paragraphs; 40 CDP keydown/keyup pairs per document at >=100ms cadence plus 250ms pauses every ten events so analysis runs between bursts. Capture beforeinput to next requestAnimationFrame. Startup/document analysis settles before each run.',
+    method: 'Fresh disposable Chromium headless profile; portable build; Write view; local Clarity/Voice/Platform analysis and autosave enabled; 100-word paragraphs; 40 CDP keydown/keyup pairs per document at >=100ms cadence plus 250ms pauses every ten events so analysis runs between bursts. Capture beforeinput to next requestAnimationFrame. Startup/document analysis settles before each run.',
     limits: 'Single development Mac/browser measurement. Not native key-to-photon latency, human IME, installed WebKit, Windows, representative-hardware acceptance or a product pass/fail threshold.',
     results
   };

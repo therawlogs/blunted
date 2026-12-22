@@ -34,7 +34,10 @@ jobs:
         shell: pwsh
       - run: cargo test --manifest-path src-tauri/Cargo.toml
         shell: pwsh
-      - run: npx tauri build --bundles nsis
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli
+      - run: cargo tauri build --bundles nsis
         shell: pwsh
       - name: package candidate and record SHA-256
         shell: pwsh

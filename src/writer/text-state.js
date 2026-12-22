@@ -2,11 +2,15 @@
 // remains the source of truth for CRLF, CR, LF, and mixed original line endings.
 export function tsDisplay(body) {
   if (typeof body !== 'string') throw new TypeError('Article body must be text.');
-  return body.replace(/\r\n?/g, '\n');
+  return body.indexOf('\r') === -1 ? body : body.replace(/\r\n?/g, '\n');
 }
 
 export function tsSourceOffset(canonical, displayOffset) {
   if (typeof canonical !== 'string' || !Number.isInteger(displayOffset) || displayOffset < 0) throw new RangeError('Invalid display offset.');
+  if (canonical.indexOf('\r') === -1) {
+    if (displayOffset > canonical.length) throw new RangeError('Display offset is outside the article.');
+    return displayOffset;
+  }
   let source = 0, display = 0;
   while (source < canonical.length && display < displayOffset) {
     source += canonical[source] === '\r' && canonical[source + 1] === '\n' ? 2 : 1;
@@ -18,6 +22,7 @@ export function tsSourceOffset(canonical, displayOffset) {
 
 export function tsDisplayOffset(canonical, sourceOffset) {
   if (typeof canonical !== 'string' || !Number.isInteger(sourceOffset) || sourceOffset < 0 || sourceOffset > canonical.length) throw new RangeError('Invalid source offset.');
+  if (canonical.indexOf('\r') === -1) return sourceOffset;
   let source = 0, display = 0;
   while (source < sourceOffset) {
     source += canonical[source] === '\r' && canonical[source + 1] === '\n' ? 2 : 1;
@@ -43,6 +48,7 @@ function tsLocalEnding(canonical, at) {
 }
 
 export function tsAcceptInput(oldCanonical, newDisplay) {
+  if (oldCanonical.indexOf('\r') === -1 && newDisplay.indexOf('\r') === -1) return newDisplay;
   const oldDisplay = tsDisplay(oldCanonical), nextDisplay = tsDisplay(newDisplay);
   if (oldDisplay === nextDisplay) return oldCanonical;
   let from = 0;

@@ -36,21 +36,36 @@ function inSpans(spans, idx) {
   return false;
 }
 
+let cachedSentenceSeg;
+let sentenceSegChecked = false;
+function getSentenceSegmenter() {
+  if (!sentenceSegChecked) {
+    sentenceSegChecked = true;
+    if (typeof Intl !== "undefined" && Intl.Segmenter) {
+      try { cachedSentenceSeg = new Intl.Segmenter("en", { granularity: "sentence" }); }
+      catch { cachedSentenceSeg = null; }
+    }
+  }
+  return cachedSentenceSeg;
+}
+
 export function segmentSentences(text, opts = {}) {
   const forceFallback = !!opts.forceFallback;
-  const hasSegmenter = typeof Intl !== "undefined" && Intl.Segmenter && !forceFallback;
+  const seg = !forceFallback ? getSentenceSegmenter() : null;
+  const spans = protectSpans(text);
   let raw;
-  if (hasSegmenter) {
+  let usedFallback = !seg;
+  if (seg) {
     try {
-      raw = segmentWithIntl(text);
+      raw = segmentWithIntl(text, seg);
     } catch {
-      raw = fallbackSegment(text);
+      raw = fallbackSegment(text, spans);
+      usedFallback = true;
     }
   } else {
-    raw = fallbackSegment(text);
+    raw = fallbackSegment(text, spans);
   }
   // post-process: merge fragments split on protected abbreviations
-  const spans = protectSpans(text);
   const merged = [];
   for (const s of raw) {
     if (merged.length === 0) { merged.push({ ...s }); continue; }
@@ -64,24 +79,19 @@ export function segmentSentences(text, opts = {}) {
   const out = merged
     .map((s) => ({ from: s.from, to: s.to, text: text.slice(s.from, s.to) }))
     .filter((s) => /[\p{L}\p{N}]/u.test(s.text));
-  return { sentences: out, usedFallback: !hasSegmenter };
+  return { sentences: out, usedFallback };
 }
 
-function segmentWithIntl(text) {
-  const seg = new Intl.Segmenter("en", { granularity: "sentence" });
+function segmentWithIntl(text, seg) {
   const out = [];
   for (const s of seg.segment(text)) {
-    out.push({ from: s.index, to: s.index + s.segment.length, text: s.segment });
+    const trimmedEnd = s.segment.replace(/\s+$/, "");
+    if (trimmedEnd.length > 0) out.push({ from: s.index, to: s.index + trimmedEnd.length, text: trimmedEnd });
   }
-  // Intl keeps trailing spaces in segment; trim end but keep offsets for text
-  return out.map((s) => {
-    const trimmedEnd = s.text.replace(/\s+$/, "");
-    return { from: s.from, to: s.from + trimmedEnd.length, text: trimmedEnd };
-  }).filter((s) => s.text.length > 0);
+  return out;
 }
 
-function fallbackSegment(text) {
-  const spans = protectSpans(text);
+function fallbackSegment(text, spans) {
   const out = [];
   let start = 0;
   const n = text.length;

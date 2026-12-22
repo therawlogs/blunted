@@ -54,7 +54,9 @@ function harness({ action, confirm = () => true } = {}) {
     selection: { from: 11, to: 30 }, checkpointSavedIds: [], alternativeStale: false, cutPreview: null,
   };
   const window = { confirm };
-  vm.runInNewContext(source, { window, document });
+  const ctx = { window, document };
+  vm.runInNewContext(readFileSync(new URL("../src/ui/dom.js", import.meta.url), "utf8"), ctx);
+  vm.runInNewContext(source, ctx);
   desk = window.BluntedEditorialUI({
     read: () => state,
     action: async (name, payload) => { calls.push({ name, payload }); return action ? action(name, payload, state, desk) : true; },
@@ -457,16 +459,15 @@ async function simulatedHistoryInput(h, display, inputType) {
 
 test("app: checkpoint restoration restores article review settings without persisting them as preferences", async () => {
   const h = await appHarness({ docs: [article("one", "A canonical draft.")] });
-  await change(h, "optSpelling", false); await change(h, "proofreadingDialect", "british"); await change(h, "optQuotes", true);
-  await createCheckpoint(h, "British review settings"); await h.timers(1000); await h.click("deskClose");
-  await change(h, "optSpelling", true); await change(h, "proofreadingDialect", "american"); await change(h, "optQuotes", false);
+  await change(h, "profileSel", "essay"); await change(h, "optQuotes", true);
+  await createCheckpoint(h, "Essay review settings"); await h.timers(1000); await h.click("deskClose");
+  await change(h, "profileSel", "clear"); await change(h, "optQuotes", false);
   await openDesk(h); await panelButton(h, "deskCheckpoints", "desk-checkpoint-restore-"); await h.timers(1000);
   const current = (await workingCopy(h)).article;
-  assert.equal(current.reviewSettings.spelling, false);
-  assert.equal(current.reviewSettings.proofreadingDialect, "british");
+  assert.equal(current.reviewSettings.activeProfile, "essay");
   assert.equal(current.reviewSettings.includeQuotes, true);
-  assert.equal(h.get("optSpelling").checked, false); assert.equal(h.get("proofreadingDialect").value, "british");
-  assert.equal(current.editorial.checkpoints[1].snapshot.reviewSettings.spelling, true);
+  assert.equal(h.get("profileSel").value, "essay"); assert.equal(h.get("optQuotes").checked, true);
+  assert.equal(current.editorial.checkpoints[1].snapshot.reviewSettings.activeProfile, "clear");
   for (const prefs of h.prefsSaved) {
     for (const key of ["activeProfile", "profiles", "spelling", "grammar", "proofreadingDialect", "includeQuotes"]) assert.equal(Object.hasOwn(prefs, key), false, key + " belongs to the article");
   }
@@ -762,29 +763,21 @@ test("app: review coverage excludes disabled and article-ignored checks", async 
   const doc = article("one", "We utilize this method. TODO");
   doc.reviewSettings = { activeProfile: "clear", profiles: { clear: { rules: { wordiness: false, filler: false, simpler: false, adverb: false, intensifier: false, passive: false, hedge: "off" } } }, spelling: false, grammar: false, proofreadingDialect: "american", includeQuotes: false };
   doc.ignoredRuleIds = ["repeated", "todo"];
-  const h = await appHarness({ docs: [doc], proofreader: { check: async () => [], reset() {} } }); await h.click("viewReview");
+  const h = await appHarness({ docs: [doc] }); await h.click("viewReview");
   assert.match(h.get("passCoverage").textContent, /Checks enabled: sentence observations/);
-  assert.doesNotMatch(h.get("passCoverage").textContent, /wordiness|word choice|adverbs|intensifiers|passive voice|hedges|optional openings/);
-  await change(h, "reviewerSel", "proofread");
-  assert.match(h.get("passCoverage").textContent, /No automated checks enabled in this pass/);
-  assert.doesNotMatch(h.get("passCoverage").textContent, /bundled spelling|bundled grammar|repeated words|placeholders/);
+  assert.doesNotMatch(h.get("passCoverage").textContent, /wordiness|word choice|adverbs|intensifiers|passive voice|hedges|optional openings|repeated words|placeholders/);
   assert.equal(h.get("issueCount").textContent, "(0)");
   assert.match(h.get("issues").textContent, /No findings from the checks listed/);
 });
 
-test("app: Proofread reaches spelling, grammar, repeated-word and placeholder results while Clarity keeps word choice", async () => {
-  const body = "We utilize this method. The the report says TODO. I recieve it.";
-  const proofreader = { reset() {}, check: async ({ text }) => [
-    { from: text.indexOf("recieve"), to: text.indexOf("recieve") + 7, exactText: "recieve", ruleId: "test:spelling", category: "spelling", explanation: "Synthetic bundled spelling result." },
-    { from: text.indexOf("says"), to: text.indexOf("says") + 4, exactText: "says", ruleId: "test:grammar", category: "grammar", explanation: "Synthetic bundled grammar result." },
-  ] };
-  const h = await appHarness({ docs: [article("one", body)], proofreader }); await h.click("viewReview"); await change(h, "reviewerSel", "proofread");
-  assert.match(h.get("passCoverage").textContent, /bundled spelling, bundled grammar, repeated words, placeholders/);
-  assert.equal(h.get("issueCount").textContent, "(4)"); await h.click("allNotes");
+test("app: Clarity includes local repeated-word, placeholder and word-choice results", async () => {
+  const body = "We utilize this method. The the report says TODO.";
+  const h = await appHarness({ docs: [article("one", body)] }); await h.click("viewReview");
+  assert.match(h.get("passCoverage").textContent, /word choice.*repeated words, placeholders/);
+  assert.equal(h.get("issueCount").textContent, "(3)"); await h.click("allNotes");
   const labels = buttons(h.get("findingsList")).map(button => button.textContent);
-  assert.equal(labels.length, 4); assert.ok(labels.includes("recieve")); assert.ok(labels.includes("says"));
-  assert.ok(labels.some(label => /the/i.test(label))); assert.ok(labels.some(label => label.includes("TODO")));
-  assert.equal(labels.some(label => label.includes("utilize")), false);
-  await change(h, "reviewerSel", "clarity"); assert.equal(h.get("issueCount").textContent, "(1)");
-  assert.match(h.get("issues").textContent, /utilize/);
+  assert.equal(labels.length, 3);
+  assert.ok(labels.some(label => /the/i.test(label)));
+  assert.ok(labels.some(label => label.includes("TODO")));
+  assert.ok(labels.some(label => label.includes("utilize")));
 });

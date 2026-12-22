@@ -4,7 +4,7 @@ import { analyze } from "../src/engine/index.js";
 import { ari, fleschKincaid, colemanLiau, smog } from "../src/engine/readability.js";
 import { countSyllables } from "../src/engine/syllables.js";
 import { segmentSentences } from "../src/engine/segmenter.js";
-import { countGraphemes } from "../src/engine/graphemes.js";
+import { countGraphemes } from "../src/engine/counting.js";
 import { findPhrases } from "../src/engine/rules/helpers.js";
 
 // 1. Empty / whitespace / punctuation / emoji never crash; grade null

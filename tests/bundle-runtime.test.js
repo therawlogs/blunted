@@ -1,23 +1,17 @@
-import { test, after } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { webcrypto } from 'node:crypto';
 import vm from 'node:vm';
+import { getBuiltBundle } from './support/editorial-harness.js';
 
 // Execute the emitted artifacts: source-module tests cannot detect a missing
 // builder dependency, import stripping failure, or a worker-only runtime error.
-const temporary = mkdtempSync(join(tmpdir(), 'blunted-bundle-runtime-'));
-after(() => rmSync(temporary, { recursive: true, force: true }));
-const output = join(temporary, 'index.html');
-execFileSync(process.execPath, ['scripts/build.mjs', '--out', output], { cwd: new URL('..', import.meta.url), stdio: 'pipe' });
-const html = readFileSync(output, 'utf8');
-const scripts = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g), match => match[1]);
+const html = getBuiltBundle();
+const scripts = Array.from(html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g), match => match[1]);
+const engineScript = scripts.find(source => source.includes('BluntedEngine=') || source.includes('BluntedEngine ='));
+const bootScript = scripts.find(source => source.includes('BluntedWorkerBoot=') || source.includes('BluntedWorkerBoot ='));
 const main = { window: {} };
-vm.runInNewContext(scripts.find(source => source.includes('window.BluntedEngine =')), main);
-vm.runInNewContext(scripts.find(source => source.startsWith('window.BluntedWorkerSrc =')), main);
+vm.runInNewContext(engineScript, main);
+vm.runInNewContext(bootScript, main);
 const engine = main.window.BluntedEngine;
 const plain = value => JSON.parse(JSON.stringify(value));
 const supported = 'We reviewed the full report with our team during the morning meeting, but we still need more time to check the final results and share our findings.';
@@ -25,7 +19,7 @@ const supported = 'We reviewed the full report with our team during the morning 
 test('built main-thread and analysis worker agree on safe proposals and exact paragraph choices', () => {
   let response;
   const worker = vm.createContext({ postMessage: value => { response = value; } });
-  vm.runInContext(main.window.BluntedWorkerSrc, worker);
+  vm.runInContext(engineScript + '\n' + main.window.BluntedWorkerBoot, worker);
   const examples = [
     supported,
     'We assumed we could meet every promised deadline with the current team working on the project, and we could deliver the revised report to the client on Friday.',
@@ -69,32 +63,4 @@ test('built main thread preserves complete private data through working-copy and
   assert.equal(engine.validateLibraryBackup({ app: 'blunted-library', version: 1, articles: [article] }).length, 1);
   assert.throws(() => engine.validateLibraryBackup({ app: 'blunted-library', version: 99, articles: [article] }));
   assert.doesNotMatch(engine.exportArticle(article.title, article.body), /PRIVATE/);
-});
-
-test('emitted proofreading worker executes its embedded WASM without external requests', async () => {
-  const proofScript = scripts.find(source => source.startsWith('window.BluntedProofreaderSrc ='));
-  vm.runInNewContext(proofScript.slice(0, proofScript.indexOf('\n')), main);
-  let response;
-  const requests = [], diagnostics = [];
-  const worker = vm.createContext({
-    URL, TextEncoder, TextDecoder, WebAssembly, Response, Request, Headers, crypto: webcrypto, performance,
-    // WASM panic stacks can contain the entire data URL. Keep a bounded error
-    // excerpt so a failure remains readable and never dumps the binary.
-    console: { log() {}, warn: message => diagnostics.push(String(message).slice(0, 300)), error: message => diagnostics.push(String(message).slice(0, 300)) },
-    fetch: async (input, options) => {
-      const url = typeof input === 'string' ? input : input.url || input.href;
-      requests.push(url);
-      assert.ok(url.startsWith('data:application/wasm;base64,'), 'Only embedded WASM may be fetched');
-      return fetch(input, options);
-    },
-    postMessage: value => { response = value; },
-  });
-  worker.self = worker;
-  vm.runInContext(main.window.BluntedProofreaderSrc, worker);
-  await worker.onmessage({ data: { id: 1, request: { text: 'I recieve teh package. She go home.' } } });
-  assert.equal(response.ok, true, response.error || diagnostics.join('\n'));
-  assert.ok(response.issues.some(issue => issue.exactText === 'recieve' && issue.fix.replacement === 'receive'));
-  assert.ok(response.issues.some(issue => issue.exactText === 'go' && issue.fix.replacement === 'goes'));
-  assert.ok(requests.length > 0);
-  await assert.rejects(worker.fetch('https://example.invalid/remote.wasm'), /offline/);
 });

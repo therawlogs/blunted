@@ -26,7 +26,7 @@ jobs:
             const html = fs.readFileSync('dist/index.html', 'utf8');
             const bad = /src=\"https?:|href=\"https?:|@import|from \"https?:|import\( \"https?:/i.test(html);
             if (bad) { console.error('remote reference found in dist/index.html'); process.exit(1); }
-            if (!html.includes('BluntedEngine') || !html.includes('BluntedWorkerSrc')) { console.error('engine/worker missing'); process.exit(1); }
+            if (!html.includes('BluntedEngine') || !html.includes('BluntedWorkerBoot')) { console.error('engine/worker missing'); process.exit(1); }
             console.log('artifact self-contained OK, bytes:', html.length);
           "
       - uses: dtolnay/rust-toolchain@stable
@@ -35,9 +35,10 @@ jobs:
           TMP_CRATE="$(mktemp -d)"
           mkdir -p "$TMP_CRATE/src"
           cp src-tauri/src/library.rs "$TMP_CRATE/src/library.rs"
+          cp -r src-tauri/src/publish "$TMP_CRATE/src/publish"
           cp src-tauri/src/storage.rs "$TMP_CRATE/src/storage.rs"
           cp src-tauri/Cargo.lock "$TMP_CRATE/Cargo.lock"
-          printf 'pub mod library;\npub mod storage;\n' > "$TMP_CRATE/src/lib.rs"
+          printf 'pub mod library;\npub mod publish;\npub mod storage;\n' > "$TMP_CRATE/src/lib.rs"
           cat > "$TMP_CRATE/Cargo.toml" << 'EOF'
           [package]
           name = "blunted_storage_tests"
@@ -46,6 +47,8 @@ jobs:
           [dependencies]
           serde = { version = "1", features = ["derive"] }
           serde_json = "1"
+          [features]
+          native-publish = []
           EOF
           cargo test --manifest-path "$TMP_CRATE/Cargo.toml"
           rm -rf "$TMP_CRATE"

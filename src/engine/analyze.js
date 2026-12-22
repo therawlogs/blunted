@@ -7,58 +7,73 @@ import { tokenize, countLettersDigits } from "./tokenizer.js";
 import { segmentSentences } from "./segmenter.js";
 import { countSyllables } from "./syllables.js";
 import { ari, fleschKincaid, colemanLiau, smog, displayGrade, shouldSuppressGrade } from "./readability.js";
-import { getMode, applyOverrides, sentenceMark } from "./config.js";
-import { ENGINE_VERSION, CONFIG_VERSION } from "./version.js";
-import { makeIssue, dedupeSort, findPhrases, inRanges } from "./rules/helpers.js";
+import { getMode, applyOverrides, sentenceMark, ENGINE_VERSION, CONFIG_VERSION } from "./config.js";
+import { makeIssue, dedupeSort, inRanges, preserveCase } from "./rules/helpers.js";
 import { sentenceAlternatives, openingAlternative, proseQuoteRanges, structuralMarkupRanges } from "./rules/sentences.js";
 import { findPassive } from "./rules/passive.js";
 import { findAdverbs } from "./rules/adverbs.js";
-import { WORDINESS, HEDGES, FILLER_OPENINGS, SIMPLER, TODO_PATTERNS, findRepeated } from "./rules/wordlists.js";
-import { countGraphemes } from "./graphemes.js";
+import { WORDINESS, HEDGES, SIMPLER, matchWordiness, matchHedges, matchFillers, matchSimpler, matchTodos, findRepeated } from "./rules/wordlists.js";
+import { findVoiceIssues } from "./rules/voice.js";
+import { countGraphemes, codePointCountFast } from "./counting.js";
+
+const HAS_LETTER_RE = /[\p{L}]/u;
+const SCRIPT_RANGES_RE = /[\u0900-\u097F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\u0600-\u06FF\u0400-\u04FF\u0370-\u03FF\u0590-\u05FF\u0E00-\u0E7F]/g;
+const NON_ASCII_LATIN_RE = /[à-ÿā-žñçßøåæœ]/gi;
+const COMMON_EN = new Set(["the", "a", "and", "of", "to", "in", "is", "it", "you", "that", "for", "on", "with"]);
 
 let revisionCounter = 0;
 
-export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerms = [], ignoredRuleIds = [], personalWords = [], subject = "", emailReply = false, textRevision = null, segmenterFallback = false } = {}) {
+export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerms = [], ignoredRuleIds = [], personalWords = [], subject = "", emailReply = false, textRevision = null, segmenterFallback = false, scanOptions = null, suppressLegacyCharBudget = false, voiceConfig = null } = {}) {
   const src = String(text ?? "");
   const modeCfg = applyOverrides(mode, overrides);
   const rev = textRevision ?? ++revisionCounter;
 
-  const { excludedRanges, headingRanges, quoteRanges } = scanDocument(src);
+  const { excludedRanges, headingRanges, quoteRanges } = scanOptions ? scanDocument(src, scanOptions) : scanDocument(src);
   const tokens = tokenize(src, excludedRanges);
   const seg = segmentSentences(src, { forceFallback: segmenterFallback });
-  const structuralQuotes = proseQuoteRanges(src);
-  const structuralMarkup = structuralMarkupRanges(src);
-  const structurallyQuoted = (from, to) => structuralQuotes.ambiguous || structuralQuotes.ranges.some(q => from < q.to && to > q.from);
-  const structurallyMarked = (from, to) => structuralMarkup.some(range => from < range.to && to > range.from);
+  let structuralQuotes, structuralMarkup;
+  const structurallyQuoted = (from, to) => {
+    const q = (structuralQuotes ||= proseQuoteRanges(src));
+    return q.ambiguous || inRanges(q.ranges, from, to);
+  };
+  const structurallyMarked = (from, to) => inRanges((structuralMarkup ||= structuralMarkupRanges(src)), from, to);
 
   // eligible prose words vs total
-  const eligibleTokens = tokens.filter((t) => t.eligible);
-  const totalWords = tokens.filter((t) => /[\p{L}]/u.test(t.text)).length;
+  const eligibleTokens = [];
+  let totalWords = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.eligible) {
+      eligibleTokens.push(t);
+      totalWords++;
+    } else if (HAS_LETTER_RE.test(t.text)) {
+      totalWords++;
+    }
+  }
   const eligibleWords = eligibleTokens.length;
 
-  // sentences: filter out those fully inside excluded ranges (code/frontmatter/ref)
-  // Headings already excluded. Quotes handled via excludeQuotes flag for RULES only (still visible).
   // Single linear sweep assigns tokens to sentences (both in document order).
   const ordered = [...seg.sentences].sort((a, b) => a.from - b.from);
   const groups = ordered.map((s) => ({ s, toks: [] }));
   {
     let gi = 0;
-    for (const t of tokens) {
-      if (!t.eligible) continue;
+    for (let i = 0; i < eligibleTokens.length; i++) {
+      const t = eligibleTokens[i];
       while (gi < groups.length && t.from >= groups[gi].s.to) gi++;
       if (gi >= groups.length) break;
       const g = groups[gi];
       if (t.to > g.s.from && t.from < g.s.to) g.toks.push(t);
     }
   }
-  const tokenByFrom = new Map(tokens.map((t) => [t.from, t]));
+  const tokenByFrom = new Map();
+  for (let i = 0; i < tokens.length; i++) tokenByFrom.set(tokens[i].from, tokens[i]);
   const proseSentences = [];
   const allSentInfo = [];
   for (const g of groups) {
     const s = g.s;
     const fullyExcluded = excludedFully(excludedRanges, s.from, s.to);
     const wc = g.toks.length;
-    const inQuote = quoteRanges.some((q) => s.from < q.to && s.to > q.from);
+    const inQuote = inRanges(quoteRanges, s.from, s.to);
     allSentInfo.push({ ...s, wordCount: wc, excluded: fullyExcluded, inQuote, _toks: g.toks });
     if (!fullyExcluded && wc > 0) proseSentences.push({ ...s, wordCount: wc, inQuote, _toks: g.toks });
   }
@@ -67,10 +82,13 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
   const lang = detectLanguage(src, eligibleTokens);
   const englishAllowed = lang.englishLikely !== false;
 
-  // Count-based metrics over eligible prose
+  // Count-based metrics over eligible prose (compute t._chars once)
   let C = 0, Y = 0, P = 0;
-  for (const t of eligibleTokens) {
-    C += countLettersDigits(t.text);
+  for (let i = 0; i < eligibleTokens.length; i++) {
+    const t = eligibleTokens[i];
+    const ch = countLettersDigits(t.text);
+    t._chars = ch;
+    C += ch;
     if (!t.isNumeric) {
       const sy = countSyllables(t.text);
       Y += sy;
@@ -89,16 +107,22 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
   const suppressed = shouldSuppressGrade({ eligibleWords: W, proseSentences: S });
   const grade = rawAri == null ? null : displayGrade(rawAri);
 
-  // sentence marks (review-level)
+  // sentence marks (review-level) + fast lookup Map by start offset
+  const sentByFrom = new Map();
   const sentences = allSentInfo.map((s) => {
     const { _toks, ...pub } = s;
-    if (s.excluded || s.wordCount === 0) return { ...pub, mark: null, rawAri: null };
-    const sentTokens = _toks || [];
-    let cC = 0;
-    for (const t of sentTokens) cC += countLettersDigits(t.text);
-    const rAri = ari({ W: s.wordCount, S: 1, C: cC });
-    const mark = englishAllowed ? sentenceMark({ wordCount: s.wordCount, rawAri: rAri, cfg: modeCfg }) : null;
-    return { ...pub, mark, rawAri: rAri };
+    let out;
+    if (s.excluded || s.wordCount === 0) {
+      out = { ...pub, mark: null, rawAri: null };
+    } else {
+      let cC = 0;
+      for (let i = 0; i < _toks.length; i++) cC += _toks[i]._chars;
+      const rAri = ari({ W: s.wordCount, S: 1, C: cC });
+      const mark = englishAllowed ? sentenceMark({ wordCount: s.wordCount, rawAri: rAri, cfg: modeCfg }) : null;
+      out = { ...pub, mark, rawAri: rAri };
+    }
+    sentByFrom.set(out.from, out);
+    return out;
   });
 
   // ---- rules ----
@@ -150,51 +174,46 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
     // note, so the more precise filler label wins.
     const fillerRanges = [];
     if (modeCfg.rules.filler) {
-      for (const f of FILLER_OPENINGS) {
-        for (const m of findPhrases(src, [f], { lower: lowerSrc })) {
-          if (allow("filler", m.from, m.to, m.match)) fillerRanges.push({ from: m.from, to: m.to });
-        }
+      for (const m of matchFillers(src, lowerSrc)) {
+        if (allow("filler", m.from, m.to, m.match)) fillerRanges.push({ from: m.from, to: m.to });
       }
     }
-    const overlapsFiller = (from, to) => fillerRanges.some((r) => from < r.to && to > r.from);
+    const overlapsFiller = (from, to) => inRanges(fillerRanges, from, to);
     // wordiness
     if (modeCfg.rules.wordiness) {
-      for (const w of WORDINESS) {
-        for (const m of findPhrases(src, [w.from], { lower: lowerSrc })) {
-          if (!allow("wordiness", m.from, m.to, m.match)) continue;
-          if (overlapsFiller(m.from, m.to)) continue;
-          issues.push(makeIssue({
-            ruleId: "wordiness", category: "wordiness", from: m.from, to: m.to, text: src,
-            explanation: w.to ? `Wordy — consider “${w.to}”.` : "Wordy — consider cutting.",
-            alternatives: w.to ? [w.to] : [],
-            fix: w.to ? { replacement: preserveCase(m.match, w.to) } : null,
-          }));
-        }
+      for (const m of matchWordiness(src, lowerSrc)) {
+        if (!allow("wordiness", m.from, m.to, m.match)) continue;
+        if (overlapsFiller(m.from, m.to)) continue;
+        const w = WORDINESS[m.entryIdx];
+        issues.push(makeIssue({
+          ruleId: "wordiness", category: "wordiness", from: m.from, to: m.to, text: src,
+          explanation: w.to ? `Wordy — consider “${w.to}”.` : "Wordy — consider cutting.",
+          alternatives: w.to ? [w.to] : [],
+          fix: w.to ? { replacement: preserveCase(m.match, w.to) } : null,
+        }));
       }
     }
     // hedges: kept as notes (single preset); "off" only via override
     if (modeCfg.rules.hedge === "note" || modeCfg.rules.hedge === "strict") {
-      for (const h of HEDGES) {
-        // single-word hedges need token-exact; phrases via findPhrases
-        for (const m of findPhrases(src, [h], { lower: lowerSrc })) {
-          if (!allow("hedge", m.from, m.to, m.match)) continue;
-          if (h === "may" && m.match === "May" && (!sentences.some((s) => s.from === m.from) || /^\s+\d/.test(src.slice(m.to)))) {
-            continue;
-          }
-          issues.push(makeIssue({
-            ruleId: "hedge", category: "hedge", severity: "review", confidence: "heuristic",
-            from: m.from, to: m.to, text: src,
-            explanation: "Hedge — keep if it expresses real uncertainty.",
-          }));
+      for (const m of matchHedges(src, lowerSrc)) {
+        if (!allow("hedge", m.from, m.to, m.match)) continue;
+        if (HEDGES[m.entryIdx] === "may" && m.match === "May" && (!sentByFrom.has(m.from) || /^\s+\d/.test(src.slice(m.to, m.to + 8)))) {
+          continue;
         }
+        issues.push(makeIssue({
+          ruleId: "hedge", category: "hedge", severity: "review", confidence: "heuristic",
+          from: m.from, to: m.to, text: src,
+          explanation: "Hedge — keep if it expresses real uncertainty.",
+        }));
       }
     }
     // filler openings (ranges precomputed above; emit the winning note here)
     if (modeCfg.rules.filler) {
+      const combinedIgnore = [...(ignoredTerms || []), ...(personalWords || [])];
       for (const r of fillerRanges) {
-        const sentence = sentences.find(s => s.from === r.from);
+        const sentence = sentByFrom.get(r.from);
         const replacement = sentence && !structurallyQuoted(sentence.from, sentence.to) && !structurallyMarked(sentence.from, sentence.to) && !inRanges(excludedRanges, sentence.from, sentence.to)
-          ? openingAlternative(src.slice(sentence.from, sentence.to), r.to - sentence.from, [...(ignoredTerms || []), ...(personalWords || [])]) : null;
+          ? openingAlternative(src.slice(sentence.from, sentence.to), r.to - sentence.from, combinedIgnore) : null;
         const removable = replacement !== null;
         issues.push(makeIssue({
           ruleId: "filler", category: "wordiness", from: r.from, to: removable ? sentence.to : r.to, text: src,
@@ -205,17 +224,16 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
     }
     // simpler words
     if (modeCfg.rules.simpler) {
-      for (const s of SIMPLER) {
-        for (const m of findPhrases(src, [s.from], { lower: lowerSrc })) {
-          if (!allow("simpler", m.from, m.to, m.match)) continue;
-          // don't touch statistical "significant" — not in list; proper names/quotes already excluded via ranges
-          issues.push(makeIssue({
-            ruleId: "simpler", category: "simpler", from: m.from, to: m.to, text: src,
-            explanation: `Simpler alternative: “${s.to}” — keep original if meaning differs.`,
-            alternatives: [preserveCase(m.match, s.to)],
-            fix: { replacement: preserveCase(m.match, s.to) },
-          }));
-        }
+      for (const m of matchSimpler(src, lowerSrc)) {
+        if (!allow("simpler", m.from, m.to, m.match)) continue;
+        const s = SIMPLER[m.entryIdx];
+        const repl = preserveCase(m.match, s.to);
+        issues.push(makeIssue({
+          ruleId: "simpler", category: "simpler", from: m.from, to: m.to, text: src,
+          explanation: `Simpler alternative: “${s.to}” — keep original if meaning differs.`,
+          alternatives: [repl],
+          fix: { replacement: repl },
+        }));
       }
     }
     // repeated words (adjacent duplicates across whitespace only)
@@ -224,7 +242,6 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
         const prevTok = tokenByFrom.get(r.from);
         const gapStart = prevTok ? prevTok.to : r.from;
         const gap = src.slice(gapStart, r.to - r.word.length);
-        // gap must be whitespace-only, single block (no blank line, no punctuation)
         if (!/^\s+$/.test(gap)) continue;
         if (/\n\s*\n/.test(src.slice(r.from, r.to))) continue;
         if (/[.,;:!?'"“”‘’()\-]/.test(gap)) continue;
@@ -239,18 +256,29 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
           alternatives: [keep],
           fix: { replacement: keep },
         }));
-        void gap;
       }
     }
     // TODO scan (placeholder markers — on in the single preset)
-    if (modeCfg.rules.todo) {
-      for (const m of findPhrases(src, TODO_PATTERNS, { lower: lowerSrc })) {
-        if (ignoredRules.has("todo")) continue;
+    if (modeCfg.rules.todo && !ignoredRules.has("todo")) {
+      for (const m of matchTodos(src, lowerSrc)) {
         issues.push(makeIssue({
           ruleId: "todo", category: "todo", from: m.from, to: m.to, text: src,
           explanation: "Placeholder marker — resolve before sharing.",
         }));
       }
+    }
+    // Author voice & opt-in formatting consistency rules
+    if (voiceConfig) {
+      const voiceIssues = findVoiceIssues({
+        text: src,
+        lowerSrc,
+        voiceConfig,
+        excludedRanges,
+        quoteRanges,
+        excludeQuotes: modeCfg.excludeQuotes,
+        ignoredRuleIds,
+      });
+      for (const vi of voiceIssues) issues.push(vi);
     }
   }
 
@@ -262,7 +290,7 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
     if (!allow(ruleId, s.from, s.to)) continue;
     const alternatives = structurallyQuoted(s.from, s.to) || structurallyMarked(s.from, s.to) ? [] : sentenceAlternatives(src.slice(s.from, s.to));
     issues.push(makeIssue({
-      ruleId: s.mark === "red" ? "sentence-long-red" : "sentence-long-yellow",
+      ruleId,
       category: "sentence", severity: "review", confidence: "deterministic",
       from: s.from, to: s.to, text: src,
       explanation: alternatives.length
@@ -273,10 +301,29 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
     }));
   }
 
-  // paragraph advice (never errors)
-  const paragraphs = src.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-  const paraInfos = paragraphs.map((p) => ({ words: (p.match(/[\p{L}\p{N}]+/gu) || []).length }));
-  const longParas = paraInfos.filter((p) => p.words > modeCfg.paragraphWords).length;
+  // paragraph advice (never errors) — skip frontmatter, fenced code, and thread part breaks
+  const blockSkip = excludedRanges.filter((r) => r.kind === "frontmatter" || r.kind === "fenced-code" || r.kind === "part-break" || r.kind === "hr");
+  let paraSrc = src;
+  if (blockSkip.length) {
+    const parts = [];
+    let pos = 0;
+    for (const r of blockSkip) {
+      if (r.from > pos) parts.push(src.slice(pos, r.from));
+      const end = Math.min(r.to, src.length);
+      for (let i = pos < r.from ? r.from : pos; i < end; i++) {
+        if (src.charCodeAt(i) === 10) parts.push("\n");
+      }
+      if (end > pos) pos = end;
+    }
+    if (pos < src.length) parts.push(src.slice(pos));
+    paraSrc = parts.join("");
+  }
+  const paragraphs = paraSrc.split(/\r?\n[ \t]*\r?\n/).map((p) => p.trim()).filter(Boolean);
+  let longParas = 0;
+  for (let i = 0; i < paragraphs.length; i++) {
+    const m = paragraphs[i].match(/[\p{L}\p{N}]+/gu);
+    if (m && m.length > modeCfg.paragraphWords) longParas++;
+  }
   if (modeCfg.paragraphWords && longParas > 0) {
     issues.push(makeIssue({
       ruleId: "paragraph-long", category: "paragraph", severity: "info", confidence: "deterministic",
@@ -284,26 +331,10 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
       explanation: `${longParas} paragraph${longParas > 1 ? "s" : ""} over ${modeCfg.paragraphWords} words — advice, not an error.`,
     }));
   }
-  if (modeCfg.maxParagraphs && paragraphs.length > modeCfg.maxParagraphs) {
-    issues.push(makeIssue({
-      ruleId: "message-paragraphs", category: "paragraph", severity: "info", confidence: "deterministic",
-      from: 0, to: 0, text: src,
-      explanation: `Document has ${paragraphs.length} paragraphs — consider shortening.`,
-    }));
-  }
 
-  // character budget (limit-level, never disables copy/download)
+  // character count metric (platform limits handled by platform.js)
   const charCount = countGraphemes(src);
-  if (modeCfg.characterBudget && charCount > modeCfg.characterBudget) {
-    issues.push(makeIssue({
-      ruleId: "character-budget", category: "length", severity: "limit", confidence: "deterministic",
-      from: 0, to: 0, text: src,
-      explanation: `Over character budget (${charCount} / ${modeCfg.characterBudget}).`,
-    }));
-  }
 
-  // email checks removed with the Email mode (single preset has no
-  // greeting/sign-off/subject notes). `email` stays null for compatibility.
   const warnings = [];
   if (segmenterFallback || seg.usedFallback) warnings.push({ code: "segmenter-fallback", message: "Using fallback sentence segmenter (Intl.Segmenter unavailable)." });
   if (!englishAllowed) warnings.push({ code: "non-english", message: "Non-English input detected — English scores and word rules suppressed." });
@@ -318,7 +349,7 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
   const minutes = W / wpm;
   const readingTime = minutes < 1 ? "<1 min" : `${Math.max(1, Math.round(minutes))} min`;
 
-  const final = dedupeSort(issues.filter((i) => !(i.from === 0 && i.to === 0) || ["paragraph-long", "message-paragraphs", "character-budget"].includes(i.ruleId)));
+  const final = dedupeSort(issues.filter((i) => !(i.from === 0 && i.to === 0) || i.ruleId === "paragraph-long"));
 
   return {
     metrics: {
@@ -333,7 +364,7 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
     sentences,
     issues: final,
     excludedRanges, headingRanges, quoteRanges,
-    paragraphs: paraInfos.length,
+    paragraphs: paragraphs.length,
     warnings,
     email,
     engineVersion: ENGINE_VERSION,
@@ -346,7 +377,8 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
 function excludedFully(ranges, from, to) {
   if (from >= to) return true;
   let covered = from;
-  for (const r of ranges) {
+  for (let i = 0; i < ranges.length; i++) {
+    const r = ranges[i];
     if (r.to <= covered) continue;
     if (r.from > covered) return false;
     covered = Math.max(covered, r.to);
@@ -355,32 +387,26 @@ function excludedFully(ranges, from, to) {
   return covered >= to;
 }
 
-function preserveCase(orig, repl) {
-  if (!orig || !repl) return repl;
-  if (orig[0] === orig[0].toUpperCase()) return repl[0].toUpperCase() + repl.slice(1);
-  return repl;
-}
-
 // Very small heuristic language gate. Never claimed exact.
 // Suppresses English rules only for clearly non-English input.
 function detectLanguage(src, eligibleTokens) {
   if (!src.trim()) return { code: "unknown", englishLikely: true };
-  const scriptRanges = /[\u0900-\u097F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\u0600-\u06FF\u0400-\u04FF\u0370-\u03FF\u0590-\u05FF\u0E00-\u0E7F]/g;
-  const scriptHits = (src.match(scriptRanges) || []).length;
-  const totalChars = Array.from(src).length || 1;
+  SCRIPT_RANGES_RE.lastIndex = 0;
+  const scriptHits = (src.match(SCRIPT_RANGES_RE) || []).length;
+  const totalChars = codePointCountFast(src) || 1;
   if (scriptHits / totalChars > 0.3) {
     return { code: "non-en", englishLikely: false, detail: "non-Latin script majority" };
   }
-  // Latin-script text: only suppress when there is positive non-English
-  // evidence (non-ASCII Latin letters) AND no common English words in a
-  // reasonable sample. Pure-ASCII text (word lists, repetitions, proper
-  // nouns) stays English-analyzed to avoid false suppression.
-  const nonAsciiLatin = (src.match(/[à-ÿā-žñçßøåæœ]/gi) || []).length;
-  const words = eligibleTokens.map((t) => t.text.toLowerCase());
-  const common = new Set(["the", "a", "and", "of", "to", "in", "is", "it", "you", "that", "for", "on", "with"]);
-  const hits = words.filter((w) => common.has(w)).length;
-  if (words.length >= 20 && hits === 0 && nonAsciiLatin > words.length * 0.2) {
-    return { code: "non-en?", englishLikely: false, detail: "non-English Latin diacritics without English function words" };
+  NON_ASCII_LATIN_RE.lastIndex = 0;
+  const nonAsciiLatin = (src.match(NON_ASCII_LATIN_RE) || []).length;
+  if (eligibleTokens.length >= 20 && nonAsciiLatin > eligibleTokens.length * 0.2) {
+    let hits = 0;
+    for (let i = 0; i < eligibleTokens.length; i++) {
+      if (COMMON_EN.has(eligibleTokens[i].text.toLowerCase())) { hits++; break; }
+    }
+    if (hits === 0) {
+      return { code: "non-en?", englishLikely: false, detail: "non-English Latin diacritics without English function words" };
+    }
   }
   return { code: "en", englishLikely: true };
 }

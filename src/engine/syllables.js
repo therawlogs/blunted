@@ -24,26 +24,30 @@ const SILENT_ED_EXCEPTIONS = new Set([
   "wretched", "sacred", "rugged", "jagged", "dogged",
 ]);
 
-export function listExceptions() {
-  return [...EXCEPTIONS.keys()].sort();
-}
+const SYLLABLE_CACHE = new Map();
+const SYLLABLE_CACHE_MAX = 4096;
 
 export function countSyllables(rawToken) {
   if (!rawToken) return 0;
-  let w = String(rawToken).toLowerCase();
+  const key = String(rawToken);
+  const cached = SYLLABLE_CACHE.get(key);
+  if (cached !== undefined) return cached;
+  let w = key.toLowerCase();
   // strip leading/trailing non-letters (keep internal apostrophes/hyphens for split)
   w = w.replace(/^[^a-zà-ÿā-ž]+|[^a-zà-ÿā-ž]+$/gi, "");
-  if (!w) return 0;
-  // standalone numbers / initialisms: uncertain → treat conservatively
-  if (/^[0-9]+$/.test(w)) return 1;
-  if (/^([a-z]\.){2,}$/.test(w)) return (w.match(/[a-z]/gi) || []).length;
-  // possessive
-  w = w.replace(/['’]s$/, "").replace(/['’]$/, "");
-  // hyphenated: sum parts
-  if (w.includes("-")) {
-    return Math.max(1, w.split("-").map((p) => countSimple(p)).reduce((a, b) => a + b, 0));
+  let result;
+  if (!w) result = 0;
+  else if (/^[0-9]+$/.test(w)) result = 1;
+  else if (/^([a-z]\.){2,}$/.test(w)) result = (w.match(/[a-z]/gi) || []).length;
+  else {
+    w = w.replace(/['’]s$/, "").replace(/['’]$/, "");
+    result = w.includes("-")
+      ? Math.max(1, w.split("-").reduce((a, p) => a + countSimple(p), 0))
+      : countSimple(w);
   }
-  return countSimple(w);
+  if (SYLLABLE_CACHE.size >= SYLLABLE_CACHE_MAX) SYLLABLE_CACHE.clear();
+  SYLLABLE_CACHE.set(key, result);
+  return result;
 }
 
 function countSimple(w) {

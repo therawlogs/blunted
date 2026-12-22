@@ -15,15 +15,15 @@
 
   window.__BLUNTED_TAURI__ = {
     loadDoc: async function () {
-      var legacy = await core.invoke("blunted_load");
+      var res = await core.invoke("blunted_library_load", { allowDefault: false });
       // Folder selection must finish before migrating into that folder.
-      if (legacy.needs_folder) {
+      if (res.needs_folder) {
         await core.invoke("blunted_choose_folder");
-        legacy = await core.invoke("blunted_load");
+        res = await core.invoke("blunted_library_load", { allowDefault: true });
       }
-      var library = await core.invoke("blunted_library_load");
-      return { doc: null, prefs: legacy.prefs, articles: library.articles,
-        location: legacy.location, recovered: legacy.recovered || library.recovered.length > 0 };
+      return { doc: null, prefs: res.prefs, articles: res.articles,
+        location: res.location, recovered: res.recovered,
+        legacyProfile: res.legacy_profile || null };
     },
     // Availability-only retry: never runs folder selection or returns a document
     // for startup adoption. The UI keeps the active writing and preferences.
@@ -39,6 +39,27 @@
     savePrefs: function (prefs) { return core.invoke("blunted_save_prefs", { prefs: prefs }); },
     clearAll: function () { return core.invoke("blunted_clear"); },
     copyText: function (text) { return core.invoke("blunted_copy", { text: text }); },
+    copyHtml: function (html, text) { return core.invoke("blunted_copy_html", { html: html, text: text }); },
+    connectors: {
+      list: function () { return core.invoke("blunted_connector_list"); },
+      save: function (connector) { return core.invoke("blunted_connector_save", { connector: connector }); },
+      remove: function (id) { return core.invoke("blunted_connector_delete", { id: id }); },
+      setSecret: function (id, secrets) { return core.invoke("blunted_connector_set_secret", { id: id, secrets: secrets }); },
+      clearSecret: function (id) { return core.invoke("blunted_connector_clear_secret", { id: id }); },
+      test: function (id) { return core.invoke("blunted_connector_test", { id: id }); },
+    },
+    publish: {
+      dryRun: function (connectorId, payload) { return core.invoke("blunted_publish_dry_run", { connectorId: connectorId, payload: payload }); },
+      execute: function (connectorId, payload, resume) { return core.invoke("blunted_publish_execute", { connectorId: connectorId, payload: payload, resume: resume || null }); },
+      onProgress: function (cb) {
+        if (!ev || !ev.listen) return Promise.resolve(function () {});
+        return ev.listen("blunted-publish-progress", function (e) { cb(e.payload); });
+      },
+    },
+    cli: {
+      pickAndHash: function () { return core.invoke("blunted_cli_pick_and_hash"); },
+    },
+    openExternal: function (url) { return core.invoke("blunted_open_external", { url: url }); },
     print: function () { return core.invoke("blunted_print"); },
     saveFile: function (name, content) {
       return core.invoke("blunted_save_as", { name: name, content: content });
@@ -52,6 +73,10 @@
       case "open": click("btnOpen"); break;
       case "save": click("saveWorkingCopy"); break;
       case "save-as": click("btnDownload"); break;
+      case "settings": click("openPreferences"); break;
+      case "publish":
+        window.dispatchEvent(new Event("blunted-publish"));
+        break;
       case "find": {
         // In-page find UI (same as Cmd/Ctrl+F). Falls back to editor focus
         // if the find bar is unavailable.

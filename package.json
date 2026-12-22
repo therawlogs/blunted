@@ -8,20 +8,15 @@
     "test": "node --test tests/*.test.js website/*.test.mjs",
     "build": "node scripts/build.mjs",
     "bundle:tauri": "node scripts/bundle-tauri.mjs",
-    "build:tauri": "npm run build && npm run bundle:tauri && tauri build",
-    "build:tauri:mac": "npm run build && npm run bundle:tauri && tauri build --target aarch64-apple-darwin --bundles dmg",
-    "build:tauri:win": "npm run build && npm run bundle:tauri && tauri build --bundles nsis"
+    "build:tauri": "npm run build && npm run bundle:tauri && cargo tauri build",
+    "build:tauri:mac": "npm run build && npm run bundle:tauri && cargo tauri build --target aarch64-apple-darwin --bundles dmg",
+    "build:tauri:win": "npm run build && npm run bundle:tauri && cargo tauri build --bundles nsis"
   },
   "engines": {
     "node": ">=20"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.0",
-    "esbuild": "0.25.12",
-    "happy-dom": "21.0.4"
-  },
-  "dependencies": {
-    "harper.js": "3.0.0"
+    "esbuild": "0.25.12"
   },
   "private": true
 }

@@ -52,12 +52,92 @@ pub fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
     fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
+// Only the named child may be created; a vanished library root must never be recreated.
+pub fn ensure_child_dir(root: &Path, child: &str) -> Result<PathBuf, String> {
+    if !fs::metadata(root).map_err(|e| e.to_string())?.is_dir() {
+        return Err("Library location is not a directory".into());
+    }
+    let dir = root.join(child);
+    match fs::create_dir(&dir) {
+        Ok(()) => Ok(dir),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists && dir.is_dir() => Ok(dir),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+pub fn rotate_and_write(
+    dir: &Path,
+    stem: &str,
+    max_backups: usize,
+    content: &str,
+) -> Result<(), String> {
+    let path = dir.join(format!("{stem}.json"));
+    if path.exists() && max_backups > 0 {
+        for n in (1..max_backups).rev() {
+            let source = dir.join(format!("{stem}.backup.{n}.json"));
+            let dest = dir.join(format!("{stem}.backup.{}.json", n + 1));
+            if source.exists() && fs::rename(&source, &dest).is_err() {
+                fs::copy(&source, &dest).map_err(|e| e.to_string())?;
+            }
+        }
+        fs::copy(&path, dir.join(format!("{stem}.backup.1.json"))).map_err(|e| e.to_string())?;
+    }
+    atomic_write(&path, content)
+}
+
+pub fn read_with_backups<T>(
+    dir: &Path,
+    stem: &str,
+    max_backups: usize,
+    parse: impl Fn(&str) -> Option<T>,
+) -> Option<(T, bool)> {
+    let main_path = dir.join(format!("{stem}.json"));
+    if let Some(val) = fs::read_to_string(&main_path).ok().and_then(|s| parse(&s)) {
+        return Some((val, false));
+    }
+    for n in 1..=max_backups {
+        let p = dir.join(format!("{stem}.backup.{n}.json"));
+        if let Some(val) = fs::read_to_string(&p).ok().and_then(|s| parse(&s)) {
+            return Some((val, true));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+pub fn temp_test_dir(prefix: &str) -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let p = std::env::temp_dir().join(format!(
+        "blunted-{prefix}-{}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&p).unwrap();
+    p
+}
+
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ArticleSaveReport {
     pub preferences_saved: bool,
     pub preferences_error: Option<String>,
 }
+pub fn write_prefs(root: &Path, prefs: &serde_json::Value) -> Result<(), String> {
+    let path = root.join("prefs.json");
+    let serialized = serde_json::to_string_pretty(prefs).map_err(|e| e.to_string())?;
+    if let Ok(existing) = fs::read_to_string(&path) {
+        if existing == serialized {
+            return Ok(());
+        }
+        let _ = fs::copy(&path, root.join("prefs.backup.1.json"));
+    }
+    atomic_write(&path, &serialized)
+}
+
 // Article durability and preference durability are distinct acknowledgements.
 pub fn save_article(
     root: &Path,
@@ -65,11 +145,7 @@ pub fn save_article(
     prefs: &serde_json::Value,
 ) -> Result<ArticleSaveReport, String> {
     crate::library::save(root, doc)?;
-    let preferences = (|| -> Result<(), String> {
-        let path = root.join("prefs.json");
-        let serialized = serde_json::to_string_pretty(prefs).map_err(|e| e.to_string())?;
-        atomic_write(&path, &serialized)
-    })();
+    let preferences = write_prefs(root, prefs);
     Ok(ArticleSaveReport {
         preferences_saved: preferences.is_ok(),
         preferences_error: preferences.err(),
@@ -92,17 +168,19 @@ pub fn clear(dirs: &[PathBuf], config: &Path) -> ClearReport {
     let mut uncertain_partial = false;
     let mut files = BTreeSet::new();
     for dir in dirs {
-        let articles = dir.join("articles");
-        match fs::remove_dir_all(&articles) {
-            Ok(()) => report.removed.push(articles.display().to_string()),
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => {
-                // remove_dir_all can remove some children before returning an error.
-                uncertain_partial = true;
-                report.failed.push(format!(
-                    "{}: {error}; some children may have been removed",
-                    articles.display()
-                ));
+        for sub in ["articles", "platforms", "profiles"] {
+            let target = dir.join(sub);
+            match fs::remove_dir_all(&target) {
+                Ok(()) => report.removed.push(target.display().to_string()),
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => {
+                    // remove_dir_all can remove some children before returning an error.
+                    uncertain_partial = true;
+                    report.failed.push(format!(
+                        "{}: {error}; some children may have been removed",
+                        target.display()
+                    ));
+                }
             }
         }
         match fs::read_to_string(dir.join("current-draft.txt")) {
@@ -131,6 +209,7 @@ pub fn clear(dirs: &[PathBuf], config: &Path) -> ClearReport {
             "doc.backup.3.json",
             "doc.backup.json",
             "prefs.json",
+            "prefs.backup.1.json",
             "current-draft.txt",
         ] {
             files.insert(dir.join(name));

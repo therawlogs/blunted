@@ -1,17 +1,38 @@
 import { segmentSentences } from "../engine/segmenter.js";
 import { proseQuoteRanges, hasStructuralMarkup, structuralMarkupRanges } from "../engine/rules/sentences.js";
-import { edValidateArticle } from "./editorial.js";
+import { edValidateArticle, edHasSecretKey } from "./editorial.js";
+
+const INLINE_MD_RE = /(!?\[([^\]\n]+)\]\(([^\n)]*)\)|`([^`\n]+)`|\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*|(?:^|(?<=[^\p{L}\p{N}_]))_([^_\n]+)_(?=$|[^\p{L}\p{N}_]))/gu;
+
+export function parseInlineMarkdown(text) {
+  const src = String(text ?? "");
+  const tokens = [];
+  INLINE_MD_RE.lastIndex = 0;
+  let last = 0, m;
+  while ((m = INLINE_MD_RE.exec(src)) !== null) {
+    if (m.index > last) tokens.push({ type: "text", text: src.slice(last, m.index) });
+    if (m[2] !== undefined) tokens.push({ type: m[0][0] === "!" ? "image" : "link", label: m[2], url: m[3] });
+    else if (m[4] !== undefined) tokens.push({ type: "code", text: m[4] });
+    else if (m[5] !== undefined || m[6] !== undefined) tokens.push({ type: "strong", text: m[5] ?? m[6] });
+    else tokens.push({ type: "em", text: m[7] ?? m[8] });
+    last = INLINE_MD_RE.lastIndex;
+  }
+  if (last < src.length) tokens.push({ type: "text", text: src.slice(last) });
+  return tokens;
+}
 
 // Pure article tools. Source offsets are UTF-16, matching textarea selections.
-export function articleBlocks(text) {
+export function articleBlocks(text, opts = {}) {
   const blocks = [];
+  const disableSetext = Boolean(opts && opts.disableSetext);
+  const partSep = opts && opts.partSeparator ? String(opts.partSeparator) : null;
   const lines = Array.from(text.matchAll(/[^\n]*(?:\n|$)/g)).filter(m => m[0]);
   let fence = null, code = null, frontmatter = false;
   for (const m of lines) {
     const rawLine = m[0].replace(/\n$/, '');
     const line = rawLine.replace(/\r$/, ''), from = m.index, to = from + rawLine.length;
     if (from === 0 && line === '---') { frontmatter = true; continue; }
-    if (frontmatter) { if (line === '---') frontmatter = false; continue; }
+    if (frontmatter) { if (line === '---' || line === '...') frontmatter = false; continue; }
     const f = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (f && !fence) { fence = f[1]; code = { type: 'code', text: '', from, to }; blocks.push(code); continue; }
     if (fence) {
@@ -21,11 +42,12 @@ export function articleBlocks(text) {
       continue;
     }
     if (!line.trim()) continue;
+    if (partSep && line.trim() === partSep) continue;
     const h = line.match(/^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/);
     if (h) { blocks.push({ type: 'heading', level: h[1].length, text: h[2].trim(), from, to }); continue; }
-    // Setext headings: reinterpret the preceding single paragraph.
+    // Setext headings: reinterpret the preceding single paragraph (disabled for thread separators).
     const prior = blocks[blocks.length - 1];
-    if (/^ {0,3}(=+|-+)\s*$/.test(line) && prior && prior.type === 'paragraph' && prior.to + 1 === from && !prior.text.includes('\n')) {
+    if (!disableSetext && /^ {0,3}(=+|-+)\s*$/.test(line) && prior && prior.type === 'paragraph' && prior.to + 1 === from && !prior.text.includes('\n')) {
       prior.type = 'heading'; prior.level = line.trim()[0] === '=' ? 1 : 2; prior.to = to; continue;
     }
     if (/^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) continue;
@@ -40,8 +62,8 @@ export function articleBlocks(text) {
   return blocks;
 }
 
-export function structureReport(text, paragraphWords = 120, hasTitle = false) {
-  const blocks = articleBlocks(text);
+export function structureReport(text, paragraphWords = 120, hasTitle = false, scanOptions = {}) {
+  const blocks = articleBlocks(text, scanOptions);
   const documentQuotes = proseQuoteRanges(text);
   const documentMarkup = structuralMarkupRanges(text);
   const words = s => (s.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) || []).length;
@@ -72,17 +94,20 @@ export function structureReport(text, paragraphWords = 120, hasTitle = false) {
       }
       level = b.level;
     }
-    if (b.type === 'paragraph' && words(b.text) > paragraphWords) {
-      note(b, 'long-paragraph', `This paragraph has ${words(b.text)} words (profile threshold: ${paragraphWords}). Choose a sentence boundary if a break would help the idea develop, or keep the paragraph intact.`);
-      const original = text.slice(b.from, b.to), quote = proseQuoteRanges(original);
-      issues[issues.length - 1].breakOptions = [];
-      if (!hasStructuralMarkup(original) && !documentMarkup.some(range => b.from < range.to && b.to > range.from) && !quote.ambiguous && !documentQuotes.ambiguous) {
-        const boundaries = segmentSentences(original).sentences.slice(1)
-          .map(s => s.from).filter(at => /[.!?][ \t\r\n]+$/.test(original.slice(0, at)) && !quote.ranges.some(q => at > q.from && at < q.to) && !documentQuotes.ranges.some(q => b.from + at > q.from && b.from + at < q.to));
-        const newline = original.includes('\r\n') || (!original.includes('\n') && text.includes('\r\n')) ? '\r\n' : '\n';
-        issues[issues.length - 1].breakOptions = boundaries.map(at => ({
-          at, replacement: original.slice(0, at).replace(/[ \t\r\n]+$/, '') + newline + newline + original.slice(at),
-        }));
+    if (b.type === 'paragraph') {
+      const pWords = words(b.text);
+      if (pWords > paragraphWords) {
+        note(b, 'long-paragraph', `This paragraph has ${pWords} words (profile threshold: ${paragraphWords}). Choose a sentence boundary if a break would help the idea develop, or keep the paragraph intact.`);
+        const original = text.slice(b.from, b.to), quote = proseQuoteRanges(original);
+        issues[issues.length - 1].breakOptions = [];
+        if (!hasStructuralMarkup(original) && !documentMarkup.some(range => b.from < range.to && b.to > range.from) && !quote.ambiguous && !documentQuotes.ambiguous) {
+          const boundaries = segmentSentences(original).sentences.slice(1)
+            .map(s => s.from).filter(at => /[.!?][ \t\r\n]+$/.test(original.slice(0, at)) && !quote.ranges.some(q => at > q.from && at < q.to) && !documentQuotes.ranges.some(q => b.from + at > q.from && b.from + at < q.to));
+          const newline = original.includes('\r\n') || (!original.includes('\n') && text.includes('\r\n')) ? '\r\n' : '\n';
+          issues[issues.length - 1].breakOptions = boundaries.map(at => ({
+            at, replacement: original.slice(0, at).replace(/[ \t\r\n]+$/, '') + newline + newline + original.slice(at),
+          }));
+        }
       }
     }
   }
@@ -109,10 +134,67 @@ export function correctionForIssue(text, issue) {
   return expectedText === replacement ? null : {from, to, expectedText, replacement};
 }
 
-export function dismissalKey(issue, text) {
-  const start = text.lastIndexOf('\n\n', Math.max(0, issue.from - 1)) + 2;
-  const end = text.indexOf('\n\n', issue.to);
-  return JSON.stringify([issue.ruleId || issue.category, text.slice(Math.max(0, start === 1 ? 0 : start), end < 0 ? text.length : end), issue.exactText, issue.explanation]);
+function paragraphSlice(text, from, to, cache) {
+  if (cache && cache.seps) {
+    const seps = cache.seps;
+    let start = 0, lo = 0, hi = seps.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (seps[mid][1] <= from) { start = seps[mid][1]; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    let end = text.length;
+    lo = 0; hi = seps.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (seps[mid][0] >= to) { end = seps[mid][0]; hi = mid - 1; }
+      else lo = mid + 1;
+    }
+    const key = start + ':' + end;
+    let s = cache.paras.get(key);
+    if (s === undefined) { s = text.slice(start, end); cache.paras.set(key, s); }
+    return s;
+  }
+  if (text.indexOf('\r') === -1) {
+    const prev = from >= 2 ? text.lastIndexOf('\n\n', from - 2) : -1;
+    const start = prev === -1 ? 0 : prev + 2;
+    const next = text.indexOf('\n\n', to);
+    const end = next === -1 ? text.length : next;
+    return text.slice(start, end);
+  }
+  const before = text.slice(0, from);
+  const sepRe = /\r?\n\r?\n/g;
+  let start = 0, m;
+  while ((m = sepRe.exec(before)) !== null) start = m.index + m[0].length;
+  const after = text.slice(to);
+  const endMatch = /\r?\n\r?\n/.exec(after);
+  const end = endMatch ? to + endMatch.index : text.length;
+  return text.slice(start, end);
+}
+
+export function createDismissalCache(text) {
+  const seps = [];
+  if (text.indexOf('\r') === -1) {
+    let idx = text.indexOf('\n\n');
+    while (idx !== -1) {
+      seps.push([idx, idx + 2]);
+      idx = text.indexOf('\n\n', idx + 2);
+    }
+  } else {
+    const sepRe = /\r?\n\r?\n/g;
+    let m;
+    while ((m = sepRe.exec(text)) !== null) seps.push([m.index, m.index + m[0].length]);
+  }
+  return { seps, paras: new Map() };
+}
+
+export function dismissalKey(issue, text, cache) {
+  const from = Math.max(0, issue.from);
+  const to = Math.max(0, issue.to);
+  const para = paragraphSlice(text, from, to, cache);
+  const base = [issue.ruleId || issue.category, para, issue.exactText, issue.explanation];
+  if (issue.field != null || issue.partIndex != null) base.push(issue.field || '', issue.partIndex ?? '');
+  return JSON.stringify(base);
 }
 
 export function validateLibraryBackup(value) {
@@ -123,13 +205,31 @@ export function validateLibraryBackup(value) {
     edValidateArticle(a);
     ids.add(a.id);
   }
+  if (value.profiles !== undefined) {
+    if (!Array.isArray(value.profiles)) throw new Error('Backup contains invalid profiles.');
+    for (const p of value.profiles) {
+      if (edHasSecretKey(p)) throw new Error('Backup contains a secret field in profiles.');
+    }
+  }
+  if (value.customPlatforms !== undefined) {
+    if (!Array.isArray(value.customPlatforms)) throw new Error('Backup contains invalid custom platforms.');
+    for (const cp of value.customPlatforms) {
+      if (edHasSecretKey(cp)) throw new Error('Backup contains a secret field in custom platforms.');
+    }
+  }
   return value.articles;
 }
 
-// The headline is article prose, never YAML/application metadata.
-export function exportArticle(title, body, {headline = true, markdown = true} = {}) {
+// The headline is article prose, never YAML/application metadata unless frontmatter is explicitly requested.
+export function exportArticle(title, body, {headline = true, markdown = true, frontmatter = null} = {}) {
   const clean = String(title || '').replace(/[\r\n]+/g, ' ').trim();
   const first = articleBlocks(String(body))[0];
-  if (!headline || !clean || (first?.type === 'heading' && first.level === 1 && first.text === clean)) return String(body);
-  return (markdown ? '# ' : '') + clean + '\n\n' + String(body);
+  let prose = String(body);
+  if (headline && clean && !(first?.type === 'heading' && first.level === 1 && first.text === clean)) {
+    prose = (markdown ? '# ' : '') + clean + '\n\n' + prose;
+  }
+  if (frontmatter && typeof frontmatter === 'string' && markdown) {
+    return frontmatter + prose;
+  }
+  return prose;
 }

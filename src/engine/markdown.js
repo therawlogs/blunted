@@ -2,11 +2,22 @@
 // Never deletes text or changes length; returns offset ranges into original string.
 // Offsets are half-open UTF-16 indices matching textarea selectionStart/End.
 
-export function scanDocument(text) {
+function escapeRegexLocal(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function scanDocument(text, opts = {}) {
   const excluded = []; // {from,to,kind}
   const headings = [];
   const quotes = [];
-  const n = text.length;
+  const partBreakRanges = [];
+  const mediaRanges = [];
+  const socialRanges = [];
+  const hasOpts = opts && (opts.partSeparator || opts.disableSetext || opts.excludeSocialEntities);
+  const partSepRe = opts && opts.partSeparator
+    ? new RegExp(`^\\s{0,3}${escapeRegexLocal(String(opts.partSeparator))}[ \\t]*$`)
+    : null;
+  const disableSetext = Boolean(opts && opts.disableSetext);
 
   const push = (from, to, kind) => {
     if (to > from) excluded.push({ from, to, kind });
@@ -32,7 +43,7 @@ export function scanDocument(text) {
     if (!isInside(text, excluded, m.index)) push(m.index, m.index + m[0].length, "inline-code");
   }
 
-  // helper: line-based scan for headings, quotes, refs, html blocks
+  // helper: line-based scan for headings, quotes, refs, html blocks, part breaks
   const lines = [];
   {
     let pos = 0;
@@ -45,6 +56,13 @@ export function scanDocument(text) {
   let prevProseLine = null;
   for (const { start, text: line } of lines) {
     const stripped = line.replace(/\r?\n$/, "");
+    // Explicit multipart break (e.g. thread `---`) takes precedence over Setext underline
+    if (partSepRe && partSepRe.test(stripped) && !isInsideNonHeading(excluded, start)) {
+      partBreakRanges.push({ from: start, to: start + line.length, kind: "part-break" });
+      push(start, start + line.length, "part-break");
+      prevProseLine = null;
+      continue;
+    }
     // ATX headings: # .. ######
     const hm = stripped.match(/^\s{0,3}#{1,6}\s+\S/);
     if (hm && !isInsideNonHeading(excluded, start)) {
@@ -62,7 +80,7 @@ export function scanDocument(text) {
     // Setext underline (=== / ---) vs horizontal rule (---)
     if (/^\s{0,3}(=+|-+)\s*$/.test(stripped) && stripped.trim().length > 0) {
       if (!isInsideNonHeading(excluded, start)) {
-        if (prevProseLine) {
+        if (prevProseLine && !disableSetext) {
           headings.push({ from: prevProseLine.from, to: start + line.length, kind: "heading" });
           push(prevProseLine.from, prevProseLine.to, "heading");
           push(start, start + line.length, "heading-underline");
@@ -82,8 +100,6 @@ export function scanDocument(text) {
     // Block quotes: lines starting with optional spaces + >
     if (/^\s{0,3}>\s?/.test(stripped)) {
       quotes.push({ from: start, to: start + line.length, kind: "quote" });
-      // Quotes are visible but stylistic rules off by default (config excludeQuotes).
-      // We record the range; analyze() decides whether to suppress rule issues there.
       prevProseLine = null;
       continue;
     }
@@ -106,20 +122,26 @@ export function scanDocument(text) {
   }
 
   // 4. Links: [label](destination) — exclude destination, keep label.
-  // Must run after fenced/inline exclusion check per-match.
-  const linkRe = /\[([^\]\n]*)\]\(([^)\n]*)\)/g;
+  // Images: ![alt](src) — same handling (alt stays eligible, src excluded)
+  const linkRe = /(!?)\[([^\]\n]*)\]\(([^)\n]*)\)/g;
   while ((m = linkRe.exec(text)) !== null) {
     if (isInsideNonHeading(excluded, m.index)) continue;
+    const isImg = m[1] === "!";
     const full = m[0];
-    const labelStart = m.index + 1;
     const parenIdx = m.index + full.indexOf("](");
     const destStart = parenIdx + 2;
     const destEnd = m.index + full.length - 1;
-    push(destStart, destEnd, "link-destination");
-    void labelStart;
+    push(destStart, destEnd, isImg ? "media-src" : "link-destination");
+    if (isImg) {
+      mediaRanges.push({
+        from: m.index,
+        to: m.index + full.length,
+        altFrom: m.index + 2,
+        altTo: m.index + 2 + m[2].length,
+        kind: "media",
+      });
+    }
   }
-  // Images: ![alt](src) — same handling (alt stays, src excluded)
-  // covered by linkRe above since ![...](...) contains [...](...).
 
   // 5. Bare URLs: https?://... and www....
   const urlRe = /\b(?:https?:\/\/|www\.)[^\s<>\]\)`]+/g;
@@ -134,8 +156,34 @@ export function scanDocument(text) {
     push(m.index + m[0].length - 1, m.index + m[0].length, "html-tag");
   }
 
+  // 6. Optional social entities (@mentions, #hashtags, $cashtags) excluded from checks
+  if (opts && opts.excludeSocialEntities) {
+    const socialSpecs = [
+      { re: /(^|[^\p{L}\p{N}_])(@[a-zA-Z0-9_]{1,30})/gu, kind: "social-mention" },
+      { re: /(^|[^\p{L}\p{N}_#&])(#[a-zA-Z_][\p{L}\p{N}_]{0,60})/gu, kind: "social-hashtag" },
+      { re: /(^|[^\p{L}\p{N}_$])(\$[A-Z]{1,6}(?![\p{L}\p{N}_]))/gu, kind: "social-cashtag" },
+    ];
+    for (const spec of socialSpecs) {
+      let sm;
+      while ((sm = spec.re.exec(text)) !== null) {
+        const a = sm.index + sm[1].length;
+        const b = a + sm[2].length;
+        if (!isInsideNonHeading(excluded, a)) {
+          socialRanges.push({ from: a, to: b, kind: spec.kind });
+          push(a, b, spec.kind);
+        }
+      }
+    }
+  }
+
   excluded.sort((a, b) => a.from - b.from || a.to - b.to);
-  return { excludedRanges: mergeRanges(excluded), headingRanges: headings, quoteRanges: quotes };
+  const result = { excludedRanges: mergeRanges(excluded), headingRanges: headings, quoteRanges: quotes };
+  if (hasOpts) {
+    result.partBreakRanges = partBreakRanges;
+    result.mediaRanges = mediaRanges;
+    result.socialRanges = socialRanges;
+  }
+  return result;
 }
 
 function isInside(text, ranges, idx) {
