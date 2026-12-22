@@ -1,6 +1,6 @@
 # blunted website
 
-Static marketing/download site. The publishable files are in `public/`, including the homepage, styles, scripts, release notes, and imagery. It does not bundle the editor, user data, Rust, or desktop installers — both the Apple Silicon macOS DMG and the Windows x64 NSIS installer are hosted on GitHub Releases (`https://github.com/therawlogs/blunted/releases/latest`).
+Static marketing/download site. The publishable files are in `public/`, including the homepage, styles, scripts, release notes, imagery, and `robots.txt`. It does not bundle the editor, user data, Rust, or desktop installers — both the Apple Silicon macOS DMG and the Windows x64 NSIS installer are hosted on GitHub Releases (`https://github.com/therawlogs/blunted/releases/latest`), and the repository (https://github.com/therawlogs/blunted) is public under MITNC-1.0.
 
 ## Vercel
 
@@ -28,10 +28,14 @@ The homepage includes an illustrative writing desk and a screenshot of the app; 
 
 ## Automatic deployments
 
-Production: https://blunted.vercel.app. The Vercel project `therawlogs/blunted` is connected to this repository, production branch `main`, Root Directory `website`, Framework Other, Output Directory `public`, with install/build commands explicitly empty and outside-root source access disabled.
+Production: https://www.useblunted.com (aliased alongside https://blunted.vercel.app). The Vercel project `therawlogs/blunted` is connected to this repository, production branch `main`, Root Directory `website`, Framework Other, Output Directory `public`, with install/build commands explicitly empty and outside-root source access disabled.
 
 The project Ignored Build Step is `git diff --quiet HEAD^ HEAD -- .`, executed in `website`. Exit 0 skips unchanged website content; exit 1 deploys a website change. Keep `.git/` out of `.vercelignore`: the Git integration needs repository metadata for this comparison, although only `public` is served. First commits or missing comparison history require operator inspection.
 
 Desktop Mac/Windows builds remain separate GitHub Actions workflows triggered by version tags or manual dispatch; Vercel does not run Cargo, Tauri or the root npm build. Root JavaScript CI still runs normally.
 
 The v2.1.0 buttons link to GitHub Releases (`https://github.com/therawlogs/blunted/releases/latest`) for `blunted_2.1.0_aarch64.dmg` (SHA-256 `a68500fcb8d62aebac73acb118e585d57bcc42aff1d0cf8019466db1f6cbc40b`) and `blunted_2.1.0_x64-setup.exe` (SHA-256 `f4e8eee618d7205eeeeaf75c7dd28fcfcc88abd6b97673d4e5d64b7bd00817ce`). The release-status page (`/release-v2.1.html`) discloses pending native and human acceptance.
+
+## License and crawlers
+
+`public/index.html` and `public/release-v2.1.html` link to the public GitHub repository (https://github.com/therawlogs/blunted) and the **MIT + NO CLAUDE License (`MITNC-1.0`)** (source-available, not OSI Open Source). `public/robots.txt` disallows Anthropic crawlers (`ClaudeBot`, `Claude-Web`, `Claude-User`, `Claude-SearchBot`, and `anthropic-ai`) to align the website with `MITNC-1.0`.

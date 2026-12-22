@@ -18,3 +18,11 @@ Small, offline, honest. Ground rules:
    “done” when only the web demo works.
 
 Run `npm test` and `npm run build` before pushing.
+
+## Licensing
+
+Original blunted code is licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`,
+SPDX `LicenseRef-MITNC-1.0`)** — see [`LICENSE`](LICENSE). By submitting a
+contribution, you agree that your contribution may be licensed under `MITNC-1.0`.
+Never strip upstream notices from third-party dependencies (see
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).

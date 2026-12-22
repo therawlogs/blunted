@@ -88,6 +88,7 @@ shell = shell.replace("<!--BLUNTED:ENGINE-->", () => `<script id="blunted-engine
 shell = shell.replace("<!--BLUNTED:WORKER-->", () => `<script>window.BluntedWorkerBoot=${JSON.stringify(workerBoot)};</script>`);
 shell = shell.replace("<!--BLUNTED:EDITORIAL-->", () => "");
 shell = shell.replace("<!--BLUNTED:APP-->", () => `<script>${appJs}</script>`);
+shell = shell.replace("<!--BLUNTED:LICENSE-->", () => load("LICENSE").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"));
 
 if (shell.includes("BLUNTED:")) throw new Error("unreplaced placeholder in shell");
 

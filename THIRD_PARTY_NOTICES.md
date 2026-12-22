@@ -1,10 +1,11 @@
 # Third-party notices
 
-`dist/index.html` (the portable app) contains original blunted code with zero
-production npm dependencies, no embedded WebAssembly binary, no external fonts,
-and no runtime downloads. Spell checking uses the host OS/browser
-`spellcheck="true"` support alongside blunted's local Clarity, Voice,
-formatting, and Platform rules.
+`dist/index.html` (the portable app) contains original blunted code (licensed
+under [`MITNC-1.0`](LICENSE)) with zero production npm dependencies, no
+embedded WebAssembly binary, no external fonts, and no runtime downloads.
+Third-party desktop and build components retain their respective licenses.
+Spell checking uses the host OS/browser `spellcheck="true"` support alongside
+blunted's local Clarity, Voice, formatting, and Platform rules.
 
 ## Design references
 

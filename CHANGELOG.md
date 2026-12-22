@@ -3,6 +3,26 @@
 All notable changes to blunted will be documented here. Format follows
 (loosely) Keep a Changelog.
 
+## [Unreleased]
+
+### Changed (2026-12-20)
+
+- Switched original blunted code from proprietary (`UNLICENSED`) to the **MIT + NO CLAUDE
+  License (`MITNC-1.0`, SPDX `LicenseRef-MITNC-1.0`)** (source-available, not OSI Open
+  Source) and made `therawlogs/blunted` public on GitHub. Bundled Harper 3.0.0 remains
+  Apache-2.0.
+- Updated package metadata (`package.json`, `package-lock.json`, `src-tauri/Cargo.toml`),
+  repository docs (`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`,
+  `website/README.md`), and the website (`website/public/index.html`,
+  `website/public/release-v2.1.html`) to reflect public source availability and `MITNC-1.0`.
+
+### Added (2026-12-20)
+
+- Embedded the full `MITNC-1.0` license notice inside **Settings → Library → About
+  blunted → License (MITNC-1.0)** via `src/ui/shell.html` and `scripts/build.mjs`.
+- Added `website/public/robots.txt` blocking Anthropic crawlers (`ClaudeBot`,
+  `Claude-Web`, `Claude-User`, `Claude-SearchBot`, `anthropic-ai`).
+
 ## [2.1.0] - 2026-12-07
 
 ### Added
