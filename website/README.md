@@ -1,6 +1,6 @@
 # blunted website
 
-Static marketing/download site. The publishable files are in `public/`, including the homepage, styles, scripts, release notes, imagery, and verified desktop installers under `public/downloads/`. It does not bundle the editor, user data, Rust, Harper/WASM, or build desktop installers. Both the Apple Silicon macOS DMG (~11.2 MB) and the Windows x64 NSIS installer (~10.8 MB, using the WebView2 download bootstrapper) are prebuilt release artifacts served directly by the website with attachment headers. Neither visitor download depends on access to the private GitHub repo.
+Static marketing/download site. The publishable files are in `public/`, including the homepage, styles, scripts, release notes, and imagery. It does not bundle the editor, user data, Rust, or desktop installers — both the Apple Silicon macOS DMG and the Windows x64 NSIS installer are hosted on GitHub Releases (`https://github.com/therawlogs/blunted/releases/latest`).
 
 ## Vercel
 
@@ -34,4 +34,4 @@ The project Ignored Build Step is `git diff --quiet HEAD^ HEAD -- .`, executed i
 
 Desktop Mac/Windows builds remain separate GitHub Actions workflows triggered by version tags or manual dispatch; Vercel does not run Cargo, Tauri or the root npm build. Root JavaScript CI still runs normally.
 
-The v2.1.0 buttons serve `blunted_2.1.0_aarch64.dmg` (SHA-256 `a68500fcb8d62aebac73acb118e585d57bcc42aff1d0cf8019466db1f6cbc40b`) and `blunted_2.1.0_x64-setup.exe` (SHA-256 `f4e8eee618d7205eeeeaf75c7dd28fcfcc88abd6b97673d4e5d64b7bd00817ce`) directly as attachments. The release-status page (`/release-v2.1.html`) discloses pending native and human acceptance.
+The v2.1.0 buttons link to GitHub Releases (`https://github.com/therawlogs/blunted/releases/latest`) for `blunted_2.1.0_aarch64.dmg` (SHA-256 `a68500fcb8d62aebac73acb118e585d57bcc42aff1d0cf8019466db1f6cbc40b`) and `blunted_2.1.0_x64-setup.exe` (SHA-256 `f4e8eee618d7205eeeeaf75c7dd28fcfcc88abd6b97673d4e5d64b7bd00817ce`). The release-status page (`/release-v2.1.html`) discloses pending native and human acceptance.
