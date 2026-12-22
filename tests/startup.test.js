@@ -95,6 +95,7 @@ function makeHarness({ missingElement = null, savedPrefs = null, failPreferenceC
     parseInt, parseFloat, setTimeout() { return 1; }, clearTimeout() {},
   };
   let exception = null;
+  vm.runInNewContext(readFileSync(new URL("../src/ui/dom.js", import.meta.url), "utf8"), context);
   try { vm.runInNewContext(appSource, context); }
   catch (error) { exception = error; }
   return { document, nodes, documentListeners, exception };

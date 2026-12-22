@@ -4,7 +4,8 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildSync } from "esbuild";
+import vm from "node:vm";
+import { buildSync, transformSync } from "esbuild";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outArg = process.argv.indexOf("--out");
@@ -20,67 +21,73 @@ function safeInline(js) {
 }
 
 const ENGINE_ENTRY = `
-export { articleBlocks, structureReport, correctionForIssue, dismissalKey, validateLibraryBackup, exportArticle } from "./src/writer/article.js";
-export { edClone, edEmpty, edValidate, edValidateArticle, edEnsure, edAnchor, edRemap, edReconcile, edAlternativeStale, edCheckpoint, edRestoreCheckpoint, edWorkingCopy, edImportWorkingCopy } from "./src/writer/editorial.js";
-export { tsDisplay, tsSourceOffset, tsDisplayOffset, tsAcceptInput } from "./src/writer/text-state.js";
-export { ENGINE_VERSION, CONFIG_VERSION } from "./src/engine/version.js";
-export { MODES, getMode } from "./src/engine/config.js";
-export { analyze } from "./src/engine/analyze.js";
+import { articleBlocks, structureReport, correctionForIssue, dismissalKey, createDismissalCache, validateLibraryBackup, exportArticle, parseInlineMarkdown } from "./src/writer/article.js";
+import { edClone, edEmpty, edValidate, edValidateArticle, edEnsure, edAnchor, edRemap, edReconcile, edAlternativeStale, edCheckpoint, edRestoreCheckpoint, edWorkingCopy, edImportWorkingCopy, edHasSecretKey, edValidatePlatform, edValidateSourceLink, edValidateStyleOverrides, edValidatePublications } from "./src/writer/editorial.js";
+import { tsDisplay, tsSourceOffset, tsDisplayOffset, tsAcceptInput } from "./src/writer/text-state.js";
+import { bodyFingerprint, isSourceDrifted, seedAdaptation } from "./src/writer/adapt.js";
+import { MODES, getMode, ENGINE_VERSION, CONFIG_VERSION } from "./src/engine/config.js";
+import { countWords } from "./src/engine/tokenizer.js";
+import { analyze } from "./src/engine/analyze.js";
+import { measureText, measureXWeighted, computeFold, extractUrls, countGraphemes, sliceGraphemes } from "./src/engine/counting.js";
+import { PLATFORMS, getPlatformTarget, listPlatformTargets, getPlatformScanOptions, resolveTierSpec, formatNumberingToken, slugifyTitle, parseFrontmatter, serializeFrontmatter, buildPlatformIR, splitParts, projectForPlatform, extractMediaAndEntities, evaluatePlatform } from "./src/engine/platform.js";
+import { findVoiceIssues } from "./src/engine/rules/voice.js";
+import { analyzeStyleSamples } from "./src/engine/style-sample.js";
+import { renderPublishHtml, buildPublishPayload, sha256Hex, upsertReceipt, isReceiptStale, findDuplicatePublishWarning } from "./src/publish/publish.js";
+globalThis.BluntedEngine = { articleBlocks, structureReport, correctionForIssue, dismissalKey, createDismissalCache, validateLibraryBackup, exportArticle, parseInlineMarkdown, edClone, edEmpty, edValidate, edValidateArticle, edEnsure, edAnchor, edRemap, edReconcile, edAlternativeStale, edCheckpoint, edRestoreCheckpoint, edWorkingCopy, edImportWorkingCopy, edHasSecretKey, edValidatePlatform, edValidateSourceLink, edValidateStyleOverrides, edValidatePublications, tsDisplay, tsSourceOffset, tsDisplayOffset, tsAcceptInput, bodyFingerprint, isSourceDrifted, seedAdaptation, MODES, getMode, ENGINE_VERSION, CONFIG_VERSION, countWords, analyze, measureText, measureXWeighted, computeFold, extractUrls, countGraphemes, sliceGraphemes, PLATFORMS, getPlatformTarget, listPlatformTargets, getPlatformScanOptions, resolveTierSpec, formatNumberingToken, slugifyTitle, parseFrontmatter, serializeFrontmatter, buildPlatformIR, splitParts, projectForPlatform, extractMediaAndEntities, evaluatePlatform, findVoiceIssues, analyzeStyleSamples, renderPublishHtml, buildPublishPayload, sha256Hex, upsertReceipt, isReceiptStale, findDuplicatePublishWarning };
+if (typeof window !== "undefined") window.BluntedEngine = globalThis.BluntedEngine;
 `;
 
-const bundle = buildSync({
+const mainEngine = buildSync({
   stdin: { contents: ENGINE_ENTRY, resolveDir: root, sourcefile: "engine-entry.js" },
   bundle: true,
+  minify: true,
   write: false,
   format: "iife",
-  globalName: "BluntedEngine",
   platform: "browser",
   target: "es2020",
   charset: "utf8",
   legalComments: "none",
 }).outputFiles[0].text;
 
-// sanity: required symbols exist
-for (const sym of ["function analyze(", "function scanDocument(", "function ari(", "MODES"]) {
-  if (!bundle.includes(sym)) throw new Error(`engine bundle missing ${sym}`);
+const smokeCtx = { window: {} };
+vm.runInNewContext(mainEngine, smokeCtx);
+const smokeEngine = smokeCtx.window.BluntedEngine;
+if (!smokeEngine || typeof smokeEngine.analyze !== "function" || typeof smokeEngine.structureReport !== "function" || !smokeEngine.MODES) {
+  throw new Error("engine bundle missing required exports after minification");
 }
 
-const mainEngine = `${bundle}\nwindow.BluntedEngine = BluntedEngine;`;
+const workerBootRaw = `onmessage = function (e) {
+  try {
+    var req = e.data || {};
+    var r = BluntedEngine.analyze(req);
+    if (BluntedEngine.structureReport) r.structure = BluntedEngine.structureReport(req.text || "", r.config.paragraphWords, !!(req.title), req.scanOptions || {});
+    if (req.platform && req.platform.targetId && req.platform.targetId !== "general" && BluntedEngine.evaluatePlatform) {
+      var pr = BluntedEngine.evaluatePlatform({ text: req.text || "", title: req.title || "", platform: req.platform, analysis: r, ignoredRuleIds: req.ignoredRuleIds || [] });
+      if (pr) r.platform = pr;
+    }
+    postMessage({ ok: true, rev: req.textRevision, result: r });
+  } catch (err) {
+    postMessage({ ok: false, rev: (e.data || {}).textRevision, error: String((err && err.message) || err) });
+  }
+};`;
+const workerBoot = transformSync(workerBootRaw, { loader: "js", minify: true, target: "es2020" }).code;
 
-const workerBoot = `\nonmessage = function (e) {\n  try {\n    var r = BluntedEngine.analyze(e.data || {});\n    r.structure = BluntedEngine.structureReport((e.data || {}).text || "", r.config.paragraphWords, !!(e.data || {}).title);\n    postMessage({ ok: true, rev: (e.data || {}).textRevision, result: r });\n  } catch (err) {\n    postMessage({ ok: false, rev: (e.data || {}).textRevision, error: String((err && err.message) || err) });\n  }\n};\n`;
+const cssRaw = load("src/ui/styles.css");
+if (cssRaw.includes("@import") || /url\(\s*http/i.test(cssRaw)) throw new Error("CSS must not reference remote assets");
+const css = transformSync(cssRaw, { loader: "css", minify: true }).code;
 
-const workerSrc = bundle + workerBoot;
-const proofreaderSrc = buildSync({
-  entryPoints: [resolve(root, 'src/proofreader/worker.js')], bundle: true,
-  write: false, format: 'iife', platform: 'browser', target: 'es2020',
-  charset: 'ascii', legalComments: 'inline', define: {process: 'undefined'},
-}).outputFiles[0].text;
-if (!proofreaderSrc.includes('data:application/wasm;base64,')) throw new Error('Offline proofreading binary is missing');
-const proofreaderClient = load('src/proofreader/client.js');
-const css = load("src/ui/styles.css");
-const appJs = load("src/ui/editorial.js") + "\n" + load("src/ui/app.js");
-let shell = load("src/ui/shell.html");
+const appJsRaw = ["src/ui/dom.js", "src/ui/editorial.js", "src/ui/platform-ui.js", "src/ui/publish-ui.js", "src/ui/app.js"].map(load).join("\n");
+const appJs = transformSync(appJsRaw, { loader: "js", minify: true, target: "es2020", charset: "utf8" }).code;
 
-if (css.includes("@import") || /url\(\s*http/i.test(css)) throw new Error("CSS must not reference remote assets");
-for (const j of [mainEngine, workerSrc, proofreaderSrc, proofreaderClient, appJs]) safeInline(j);
+let shell = load("src/ui/shell.html").replace(/>\s*\n\s*</g, "><").trim();
+for (const j of [mainEngine, workerBoot, appJs]) safeInline(j);
 if (/src\s*=\s*"http|href\s*=\s*"http/i.test(shell)) throw new Error("shell must not reference remote assets");
 
-shell = shell.replace(
-  "<!--BLUNTED:STYLES-->",
-  `<style>\n${css}\n</style>`
-);
-shell = shell.replace(
-  "<!--BLUNTED:ENGINE-->",
-  `<script>\n${mainEngine}\n</script>`
-);
-shell = shell.replace(
-  "<!--BLUNTED:WORKER-->",
-  `<script>window.BluntedWorkerSrc = ${JSON.stringify(workerSrc)};</script>`
-);
-shell = shell.replace("<!--BLUNTED:EDITORIAL-->", "");
-shell = shell.replace("<!--BLUNTED:APP-->", `<script>\n${appJs}\n</script>`);
-shell = shell.replace("<!--BLUNTED:PROOFREADER-->", `<script>window.BluntedProofreaderSrc = ${JSON.stringify(proofreaderSrc)};\n${proofreaderClient}\n</script>`);
-shell = shell.replace("<!--BLUNTED:NOTICES-->", ('Harper 3.0.0 — Harper contributors (Apache-2.0).\nhttps://github.com/Automattic/harper\nSource: npm harper.js 3.0.0. Bundled with esbuild for browsers; no server components.\n\n' + load('licenses/Harper-APACHE-2.0.txt')).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+shell = shell.replace("<!--BLUNTED:STYLES-->", () => `<style>${css}</style>`);
+shell = shell.replace("<!--BLUNTED:ENGINE-->", () => `<script id="blunted-engine">${mainEngine}</script>`);
+shell = shell.replace("<!--BLUNTED:WORKER-->", () => `<script>window.BluntedWorkerBoot=${JSON.stringify(workerBoot)};</script>`);
+shell = shell.replace("<!--BLUNTED:EDITORIAL-->", () => "");
+shell = shell.replace("<!--BLUNTED:APP-->", () => `<script>${appJs}</script>`);
 
 if (shell.includes("BLUNTED:")) throw new Error("unreplaced placeholder in shell");
 

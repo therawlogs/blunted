@@ -1,27 +1,27 @@
 // Built-in writing profiles. Unknown and retired profile ids remain compatible
 // by falling back to Clear; the historic Essays id maps to Essay.
-import { CONFIG_SCHEMA_VERSION } from "./version.js";
+export const ENGINE_VERSION = "0.1.3";
+export const CONFIG_VERSION = 2;
+export const CONFIG_SCHEMA_VERSION = 2;
 
 export const MODES = {
   clear: {
     id: "clear", label: "Clear",
     targetGrade: 8,
     yellowWords: 25, redWords: 40, yellowGrade: 12, redGrade: 16,
-    minGradeWords: 14, paragraphWords: 120, maxParagraphs: 0,
-    characterBudget: 0,
+    minGradeWords: 14, paragraphWords: 120,
     rules: { passive: true, adverb: true, intensifier: true, wordiness: true, hedge: "note", filler: true, simpler: true, repeated: true, todo: true },
     excludeQuotes: true, readingWpm: 200,
-    emailChecks: null, schemaVersion: CONFIG_SCHEMA_VERSION,
+    schemaVersion: CONFIG_SCHEMA_VERSION,
   },
   essay: {
     id: "essay", label: "Essay",
     targetGrade: 12,
     yellowWords: 35, redWords: 55, yellowGrade: 14, redGrade: 18,
-    minGradeWords: 14, paragraphWords: 180, maxParagraphs: 0,
-    characterBudget: 0,
+    minGradeWords: 14, paragraphWords: 180,
     rules: { passive: true, adverb: true, intensifier: true, wordiness: true, hedge: "note", filler: true, simpler: true, repeated: true, todo: true },
     excludeQuotes: true, readingWpm: 200,
-    emailChecks: null, schemaVersion: CONFIG_SCHEMA_VERSION,
+    schemaVersion: CONFIG_SCHEMA_VERSION,
   },
 };
 
@@ -41,6 +41,9 @@ export function validateConfig(cfg) {
   }
   if (cfg.redWords < cfg.yellowWords) errors.push("redWords must be >= yellowWords");
   if (cfg.redGrade < cfg.yellowGrade) errors.push("redGrade must be >= yellowGrade");
+  if (cfg.paragraphWords != null && cfg.paragraphWords !== 0 && (!Number.isFinite(cfg.paragraphWords) || cfg.paragraphWords < 1 || cfg.paragraphWords > 500)) {
+    errors.push("paragraphWords 1–500");
+  }
   if (cfg.readingWpm != null && (cfg.readingWpm < 100 || cfg.readingWpm > 400)) errors.push("readingWpm 100–400");
   return errors;
 }

@@ -28,7 +28,10 @@ jobs:
       - run: npm run build
       - run: npm run bundle:tauri
       - run: cargo test --manifest-path src-tauri/Cargo.toml
-      - run: npx tauri build --target aarch64-apple-darwin --bundles dmg
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli
+      - run: cargo tauri build --target aarch64-apple-darwin --bundles dmg
       - name: verify signature, package candidate, and record SHA-256
         run: |
           DMG="$(find src-tauri/target/aarch64-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' -print -quit)"

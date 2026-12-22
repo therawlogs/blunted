@@ -1,9 +1,11 @@
 export { analyze, detectLanguage } from "./analyze.js";
 export { scanDocument } from "./markdown.js";
-export { tokenize } from "./tokenizer.js";
+export { tokenize, countWords } from "./tokenizer.js";
 export { segmentSentences } from "./segmenter.js";
-export { countSyllables, listExceptions } from "./syllables.js";
+export { countSyllables } from "./syllables.js";
 export { ari, fleschKincaid, colemanLiau, smog, displayGrade } from "./readability.js";
-export { MODES, getMode, applyOverrides, sentenceMark, validateConfig } from "./config.js";
-export { ENGINE_VERSION, CONFIG_VERSION } from "./version.js";
-export { countGraphemes } from "./graphemes.js";
+export { MODES, getMode, applyOverrides, sentenceMark, validateConfig, ENGINE_VERSION, CONFIG_VERSION } from "./config.js";
+export { measureText, measureXWeighted, computeFold, extractUrls, countGraphemes, sliceGraphemes } from "./counting.js";
+export { PLATFORMS, getPlatformTarget, listPlatformTargets, getPlatformScanOptions, resolveTierSpec, formatNumberingToken, slugifyTitle, parseFrontmatter, serializeFrontmatter, buildPlatformIR, splitParts, projectForPlatform, extractMediaAndEntities, evaluatePlatform } from "./platform.js";
+export { findVoiceIssues } from "./rules/voice.js";
+export { analyzeStyleSamples } from "./style-sample.js";

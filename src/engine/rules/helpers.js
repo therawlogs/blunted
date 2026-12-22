@@ -43,7 +43,31 @@ export function findPhrases(text, phrases, { from = 0, to = text.length, lower =
   return out;
 }
 
+export function preserveCase(orig, repl) {
+  if (!orig || !repl) return repl;
+  if (orig === orig.toUpperCase() && orig.length > 1) return repl.toUpperCase();
+  if (orig[0] === orig[0].toUpperCase()) return repl[0].toUpperCase() + repl.slice(1);
+  return repl;
+}
+
 export function inRanges(ranges, from, to) {
-  for (const r of ranges) if (from < r.to && to > r.from) return true;
+  const len = ranges.length;
+  if (!len) return false;
+  if (len <= 8) {
+    for (let i = 0; i < len; i++) if (from < ranges[i].to && to > ranges[i].from) return true;
+    return false;
+  }
+  let lo = 0, hi = len - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const r = ranges[mid];
+    if (r.to <= from) lo = mid + 1;
+    else if (r.from >= to) hi = mid - 1;
+    else return true;
+  }
+  // Check neighbors in case distinct kinds overlap with slightly different spans.
+  for (let i = hi; i >= 0 && ranges[i].from < to; i--) {
+    if (ranges[i].to > from) return true;
+  }
   return false;
 }

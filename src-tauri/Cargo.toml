@@ -3,25 +3,37 @@ name = "blunted"
 version = "2.1.0"
 description = "blunted — offline article writing with Clear and Essay profiles"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.85"
 license-file = "../LICENSE"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "2"
-tauri-plugin-clipboard-manager = "2"
+tauri = { version = "2", default-features = false, features = ["wry", "compression", "common-controls-v6"] }
+rfd = { version = "0.16", default-features = false, features = ["common-controls-v6"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+tauri = { version = "2", default-features = false, features = ["wry", "compression", "x11"] }
+rfd = { version = "0.16", default-features = false, features = ["gtk3"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
 [features]
-default = ["custom-protocol"]
+default = ["custom-protocol", "native-publish"]
 custom-protocol = ["tauri/custom-protocol"]
+native-publish = []
 
 [profile.release]
-lto = true
-opt-level = "s"
+opt-level = "z"
+lto = "fat"
 codegen-units = 1
-strip = true
+panic = "abort"
+strip = "symbols"
+incremental = false

@@ -52,22 +52,23 @@
       <input id="findInput" type="text" placeholder="Find in article" aria-label="Find in document"><span id="findCount" role="status"></span>
       <button id="findPrev" type="button" aria-label="Previous match">←</button><button id="findNext" type="button" aria-label="Next match">→</button><button id="findClose" type="button" aria-label="Close find">Close</button>
     </div>
+    <div id="contextStrip" class="context-strip" aria-label="Author and platform context"></div>
+    <section id="platformMetaDrawer" class="platform-meta-drawer" aria-label="Platform details and metadata" hidden></section>
     <input id="docTitle" type="text" maxlength="120" autocomplete="off" placeholder="Title" aria-label="Title (optional)">
     <article id="readingPreview" class="reading-preview" aria-label="Article reading preview" tabindex="0" hidden></article>
     <div id="editorWrap" class="editor-wrap"><div id="backdrop" class="backdrop" aria-hidden="true"></div>
       <textarea id="editor" rows="14" wrap="soft" spellcheck="true" aria-label="Document body. Plain text, Markdown-friendly." placeholder="Start writing. Everything stays on this device."></textarea>
     </div>
-    <footer class="statusbar" aria-label="Article status"><button id="openMetrics" type="button" aria-haspopup="dialog"><span id="statusWords">0 words</span></button><span aria-hidden="true">·</span><span id="statusSave" role="status">Ready</span></footer>
+    <footer class="statusbar" aria-label="Article status"><button id="openMetrics" type="button" aria-haspopup="dialog"><span id="statusWords">0 words</span></button><span id="statusPlatformSep" aria-hidden="true" hidden>·</span><span id="statusPlatform" class="status-platform" hidden></span><span aria-hidden="true">·</span><span id="statusSave" role="status">Ready</span></footer>
     <p id="docNotice" class="doc-notice" role="status" hidden></p>
   </main>
   <p id="copyNote" class="notice" role="status" aria-live="polite"></p>
 </div>
 <aside id="reviewInspector" class="inspector" aria-label="Editorial review" hidden>
-  <div class="inspector-head"><label class="sr-only" for="reviewerSel">Reviewer</label><select id="reviewerSel" aria-label="Reviewer"><option value="clarity">Clarity</option><option value="proofread">Proofread</option><option value="structure">Structure</option></select><button type="button" id="reviewOptions" aria-haspopup="dialog">Options</button></div>
+  <div class="inspector-head"><label class="sr-only" for="reviewerSel">Reviewer</label><select id="reviewerSel" aria-label="Reviewer"><option value="clarity">Clarity</option><option value="structure">Structure</option><option id="reviewerPlatformOpt" value="platform" hidden>Platform</option></select><button type="button" id="reviewOptions" aria-haspopup="dialog">Options</button></div>
   <div class="review-nav"><button id="prevIssue" type="button" aria-label="Previous note (Shift+F2)">←</button><span id="issuePosition" role="status"></span><button id="nextIssue" type="button" aria-label="Next note (F2)">→</button><button id="allNotes" type="button">All notes <span id="issueCount"></span></button></div>
   <div id="reviewCategories" class="review-categories" role="group" aria-label="Filter notes by category" hidden></div>
   <p id="passCoverage" class="muted pass-coverage"></p>
-  <p id="proofreadingStatus" class="muted proofreading-status" role="status" aria-live="polite"></p>
   <div id="issues" class="active-note" aria-label="Current editorial note" aria-live="polite" tabindex="-1"></div>
   <div id="findingsView" hidden>
     <div class="findings-controls"><label class="sr-only" for="findingGroup">Notes to show</label><select id="findingGroup"><option value="remaining">Remaining findings</option><option value="prompts">Self-review prompts</option><option value="dismissed">Kept findings</option></select><button id="closeFindings" type="button">Back to note</button></div>
@@ -79,7 +80,7 @@
   <div class="panel-tabs"><button id="navArticles" type="button" aria-pressed="true">Articles</button><button id="navOutline" type="button" aria-pressed="false">Outline</button></div>
   <section id="libraryPanel" hidden>
     <div class="library-tools"><input id="librarySearch" type="search" placeholder="Search titles" aria-label="Search article titles"><button id="libraryNew" type="button">New</button>
-      <details><summary>Library options</summary><div class="menu-section"><label class="check"><input id="libraryTrash" type="checkbox"> Show trash</label><button id="libraryBackup" type="button">Back up library</button><button id="libraryRestore" type="button">Restore backup</button><p id="saveLocation" class="muted"></p></div></details>
+      <details><summary>Library options</summary><div class="menu-section"><label class="prow">Platform<select id="libraryPlatformFilter"><option value="all">All platforms</option></select></label><label class="check"><input id="libraryTrash" type="checkbox"> Show trash</label><button id="libraryBackup" type="button">Back up library</button><button id="libraryRestore" type="button">Restore backup</button><p id="saveLocation" class="muted"></p></div></details>
     </div>
     <ul id="libraryList" aria-label="Articles"></ul><p id="libraryStatus" role="status"></p><p id="importStatus" role="status" tabindex="-1" aria-live="polite" aria-atomic="true"></p>
     <div id="restoreChoices" hidden>
@@ -167,6 +168,7 @@
     <nav class="settings-nav" aria-label="Settings sections">
       <button type="button" id="settingsAppearance" aria-pressed="true" aria-controls="settingsAppearancePanel">Appearance</button>
       <button type="button" id="settingsReview" aria-pressed="false" aria-controls="settingsReviewPanel">Review</button>
+      <button type="button" id="settingsConnectors" aria-pressed="false" aria-controls="settingsConnectorsPanel">Connectors</button>
       <button type="button" id="settingsLibrary" aria-pressed="false" aria-controls="settingsLibraryPanel">Library</button>
     </nav>
     <div class="settings-content prefs">
@@ -176,14 +178,10 @@
         <label class="prow"><span>Text size <span id="fontVal"></span></span><input type="range" id="fontSize" min="13" max="24" step="1" value="16"></label>
         <label class="prow">Font<select id="fontFamily" aria-label="Editor font"><option value="system">System</option><option value="serif">Serif</option><option value="mono">Monospace</option></select></label>
         <label class="prow">Line spacing<select id="lineHeight" aria-label="Line spacing"><option value="1.5">Compact</option><option value="1.8">Comfortable</option><option value="2.1">Roomy</option></select></label>
+        <label class="check"><input type="checkbox" id="optPlatformGuides" checked> Show subtle fold, break, and overflow guides on social platforms</label>
       </section>
       <section id="settingsReviewPanel" aria-labelledby="settingsReviewHeading" hidden>
-        <h3 id="settingsReviewHeading">Review</h3><p class="muted">Choose the patterns you want help noticing. Review notes are suggestions; you decide what to change.</p>
-        <div class="settings-group proofreading-settings"><h4>Spelling and grammar</h4><p class="muted">English checks run entirely on this device, including the dictionary. Preview each suggestion before Apply. No account, connection or download is needed.</p>
-          <label class="check"><input type="checkbox" id="optSpelling" checked> Check spelling</label>
-          <label class="check"><input type="checkbox" id="optGrammar" checked> Check grammar and punctuation</label>
-          <label class="prow">English variety<select id="proofreadingDialect"><option value="american">American</option><option value="british">British</option><option value="australian">Australian</option><option value="canadian">Canadian</option><option value="indian">Indian</option></select></label>
-        </div>
+        <h3 id="settingsReviewHeading">Review</h3><p id="reviewScopeSummary" class="muted">Choose the patterns you want help noticing. Review notes are suggestions; you decide what to change.</p>
         <label class="prow">Writing profile<select id="profileSel" aria-label="Writing profile"><option value="clear">Clear</option><option value="essay">Essay</option></select></label>
         <p id="customNote" class="muted"></p>
         <label class="prow">Reading speed (words/min)<input type="number" id="wpm" min="100" max="400" step="10" value="200"></label>
@@ -191,7 +189,7 @@
         <label class="check"><input type="checkbox" id="optQuotes"> Include block quotes in checks</label>
         <details><summary>Review rules</summary><div class="rules" id="ruleToggles"></div></details>
         <details><summary>Words to ignore</summary><p class="muted">Separate words with commas. Matching notes are hidden for this article. These choices save with the article; use Save if autosave is off.</p><input type="text" id="ignoredTerms" aria-label="Words to ignore" autocomplete="off" placeholder="e.g. onboarding, kubectl"></details>
-        <details><summary>Words in my voice</summary><p class="muted">Keep these intentional words out of spelling and word-choice suggestions for this article. Separate words with commas.</p><input type="text" id="personalWords" aria-label="Words in my voice" autocomplete="off" placeholder="e.g. utilize, onboarding"></details>
+        <details><summary>Words in my voice</summary><p class="muted">Keep these intentional words out of word-choice suggestions for this article. Separate words with commas.</p><input type="text" id="personalWords" aria-label="Words in my voice" autocomplete="off" placeholder="e.g. utilize, onboarding"></details>
         <details id="ignoredRulesDetails"><summary>Ignored rules <span id="ignoredRulesCount"></span></summary><p class="muted">Rules muted for this article only. Restore any rule to see its notes again.</p><ul id="settingsIgnoredRulesList" class="ignored-rules-list"></ul></details>
         <details id="advancedReview"><summary>Advanced review settings</summary>
           <p class="muted">Adjust when review notes appear. These numbers guide checks; they do not measure the quality of an article.</p>
@@ -202,8 +200,13 @@
           <label class="prow">Very high reading grade<input type="number" id="redGrade" min="2" max="35"></label>
           <label class="prow">Minimum words for grade checks<input type="number" id="minGradeWords" min="5" max="100"></label>
           <button type="button" id="btnResetMode" class="settings-secondary">Reset profile defaults</button>
-          <details><summary>Learn from a sample</summary><p class="muted">Paste writing you like. Suggestions stay local and change your profile only when you accept them.</p><textarea id="learnSample" rows="5" aria-label="Writing sample"></textarea><button type="button" id="btnLearnSample" class="settings-secondary">Suggest profile changes</button><div id="learnSuggestions" aria-live="polite"></div></details>
         </details>
+        <div id="personalSettingsRoot"></div>
+      </section>
+      <section id="settingsConnectorsPanel" aria-labelledby="settingsConnectorsHeading" hidden>
+        <h3 id="settingsConnectorsHeading">Publishing Connectors</h3>
+        <p class="muted">Blunted makes no background network calls and uses no Blunted servers. Outbound requests run only when you click Test or Publish. Secrets stay in your OS Keychain / Credential Manager.</p>
+        <div id="connectorsSettingsRoot"></div>
       </section>
       <section id="settingsLibraryPanel" aria-labelledby="settingsLibraryHeading" hidden>
         <h3 id="settingsLibraryHeading">Library</h3><p class="muted">Control what is saved on this device. There is no cloud sync.</p>
@@ -211,8 +214,8 @@
         <label class="check"><input type="checkbox" id="optPrivate"> Private session: do not save drafts</label>
         <p class="muted">Export writing you want to keep before leaving a private session.</p>
         <div class="settings-group"><h4>Move your settings</h4><p class="muted">Export a settings file to carry your preferences to another device. Your articles and library backups are separate.</p><div class="settings-actions"><button type="button" id="btnExportSettings" class="settings-secondary">Export settings…</button><button type="button" id="btnImportSettings" class="settings-secondary">Import settings…</button></div><input type="file" id="settingsPick" accept=".json,application/json" hidden></div>
-        <div class="settings-danger"><h4>Clear local data</h4><p class="muted">Remove all articles, trash, backups and preferences from this device. Export anything you want to keep first. You will be asked to confirm.</p><button type="button" id="btnClearData" class="settings-secondary">Clear local data…</button><p id="clearStatus" role="status" tabindex="-1" aria-live="polite" aria-atomic="true"></p></div>
-        <details class="settings-about"><summary>About blunted</summary><p class="muted">English-first, entirely offline. Review notes are patterns to consider, not verdicts about meaning or truth. Spelling and grammar powered by bundled Harper 3.0.0.</p><p id="versionLine" class="muted"></p><details><summary>Third-party notices</summary><pre class="third-party-notices"><!--BLUNTED:NOTICES--></pre></details></details>
+        <div class="settings-danger"><h4>Clear local data</h4><p class="muted">Remove all articles, trash, backups, profiles, connectors and preferences from this device. Export anything you want to keep first. You will be asked to confirm.</p><button type="button" id="btnClearData" class="settings-secondary">Clear local data…</button><p id="clearStatus" role="status" tabindex="-1" aria-live="polite" aria-atomic="true"></p></div>
+        <details class="settings-about"><summary>About blunted</summary><p class="muted">English-first, offline-by-default. Review notes are patterns to consider, not verdicts about meaning or truth.</p><p id="versionLine" class="muted"></p></details>
       </section>
     </div>
   </div>
@@ -220,7 +223,7 @@
   </div>
 <section id="clearConfirmDialog" role="group" aria-labelledby="clearConfirmHeading" aria-describedby="clearConfirmMessage" hidden>
   <h2 id="clearConfirmHeading">Clear all local data?</h2>
-  <p id="clearConfirmMessage">This removes all blunted articles, trash, backups and preferences from this device. This cannot be undone. Cancel and export anything you want to keep first.</p>
+  <p id="clearConfirmMessage">This removes all blunted articles, trash, backups, profiles, connectors and preferences from this device. This cannot be undone. Cancel and export anything you want to keep first.</p>
   <div class="leave-actions"><button type="button" id="clearCancel" autofocus>Cancel</button><button type="button" id="clearConfirm">Clear all local data</button></div>
 </section>
 </dialog>
@@ -228,14 +231,21 @@
 <p id="statusTime"></p><p id="statusSent"></p><p id="gradeMain"></p><span id="statusGrade" hidden></span><p id="gradeSub" class="muted"></p><dl id="detailsList" class="details"></dl>
 <div id="gradeMeter" hidden><div id="gradeFill"></div><div id="gradeTarget"></div></div><p id="gradeMeterLbl" hidden></p></dialog>
 <dialog id="reviewOptionsDialog" aria-labelledby="reviewOptionsHeading" hidden><div class="panel-head"><h2 id="reviewOptionsHeading">Review options</h2><button type="button" data-close="reviewOptionsDialog">Close</button></div>
-<label class="prow">Category<select id="categoryFilter"><option value="all">All categories</option><option value="spelling">Spelling</option><option value="grammar">Grammar</option><option value="sentence">Sentence length</option><option value="passive">Passive voice</option><option value="adverb">Adverbs</option><option value="wordiness">Wordiness</option><option value="simpler">Word choice</option><option value="repeated">Repeated words</option><option value="hedge">Hedges</option><option value="todo">Placeholders</option><option value="structure">Structure</option><option value="paragraph">Paragraph</option><option value="length">Length</option></select></label><button id="openReviewMetrics" type="button">Readability details…</button><button id="openRules" type="button">Writing profile and rules…</button><button id="resetDismissals" type="button">Reset all dismissal decisions…</button><div id="reviewIgnoredRules" class="ignored-rules" hidden><h3>Ignored rules in this article</h3><ul id="reviewIgnoredRulesList" class="ignored-rules-list"></ul></div><h3>Section lengths</h3><div id="sectionLengths"></div><p class="muted">Self-review prompts ask questions. They do not judge your argument.</p></dialog>
+<label class="prow">Category<select id="categoryFilter"><option value="all">All categories</option><option value="sentence">Sentence length</option><option value="passive">Passive voice</option><option value="adverb">Adverbs</option><option value="wordiness">Wordiness</option><option value="simpler">Word choice</option><option value="repeated">Repeated words</option><option value="hedge">Hedges</option><option value="todo">Placeholders</option><option value="structure">Structure</option><option value="paragraph">Paragraph</option><option value="length">Length</option><option value="platform">Platform</option><option value="voice">Voice &amp; formatting</option></select></label><button id="openReviewMetrics" type="button">Readability details…</button><button id="openRules" type="button">Writing profile and rules…</button><button id="resetDismissals" type="button">Reset all dismissal decisions…</button><div id="reviewIgnoredRules" class="ignored-rules" hidden><h3>Ignored rules in this article</h3><ul id="reviewIgnoredRulesList" class="ignored-rules-list"></ul></div><h3>Section lengths</h3><div id="sectionLengths"></div><p class="muted">Self-review prompts ask questions. They do not judge your argument.</p></dialog>
+<dialog id="contextDialog" aria-labelledby="contextDialogHeading" hidden>
+  <div class="panel-head"><h2 id="contextDialogHeading">Context</h2><button type="button" data-close="contextDialog">Close</button></div>
+  <div id="contextDialogBody"></div>
+</dialog>
+<dialog id="publishDialog" aria-labelledby="publishHeading" hidden>
+  <div class="panel-head"><h2 id="publishHeading">Publish</h2><button type="button" data-close="publishDialog">Close</button></div>
+  <div id="publishDialogRoot"></div>
+</dialog>
 <dialog id="leaveDialog" aria-labelledby="leaveHeading" hidden><h2 id="leaveHeading">Keep this writing?</h2><p id="leaveMessage">The latest changes have not been saved.</p><div class="leave-actions"><button id="leaveKeep" type="button">Keep working</button><button id="leaveSave" type="button">Save to library</button><button id="leaveDiscard" type="button">Discard unsaved changes</button></div></dialog>
 <div id="srStatus" class="sr-only" role="status" aria-live="polite"></div>
 <input id="workingCopyPick" type="file" accept=".json,application/json" hidden>
 <input id="filePick" type="file" accept=".txt,.md,.markdown,text/plain" hidden><div id="printDoc" aria-hidden="true"></div>
 <!--BLUNTED:ENGINE-->
 <!--BLUNTED:WORKER-->
-<!--BLUNTED:PROOFREADER-->
 <!--BLUNTED:EDITORIAL-->
 <!--BLUNTED:APP-->
 </body></html>

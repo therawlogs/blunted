@@ -16,11 +16,12 @@ export { INTENSIFIERS, SELECTED_VAGUE };
 export function findAdverbs(tokens, mode) {
   const out = [];
   const adverbOn = mode.rules.adverb;
-  const intensMode = mode.rules.intensifier; // true | "selected" | false
+  const intensMode = mode.rules.intensifier; // true | "normal" | "strict" | "selected" | false
+  const intensAll = intensMode === true || intensMode === "normal" || intensMode === "strict";
   for (const t of tokens) {
     if (!t.eligible) continue;
     const w = t.text.toLowerCase();
-    if (intensMode === true && INTENSIFIER_SET.has(w)) {
+    if (intensAll && INTENSIFIER_SET.has(w)) {
       out.push({ from: t.from, to: t.to, kind: "intensifier", word: t.text });
       continue;
     }
@@ -29,7 +30,7 @@ export function findAdverbs(tokens, mode) {
       continue;
     }
     if (!adverbOn) continue;
-    if (intensMode !== true && INTENSIFIER_SET.has(w) && intensMode !== "selected") continue;
+    if (!intensAll && INTENSIFIER_SET.has(w) && intensMode !== "selected") continue;
     if (w.endsWith("ly") && w.length > 4 && !LY_EXCEPTIONS.has(w)) {
       out.push({ from: t.from, to: t.to, kind: "adverb", word: t.text });
     }

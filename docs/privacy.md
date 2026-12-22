@@ -49,15 +49,46 @@ and [acceptance limits](core-writing-evidence.md).
   rendered via `innerHTML`, logged to console, or placed in URLs. External
   links (none bundled) would open only in the system browser on deliberate
   click.
-- **Bundled proofreading.** Harper's WebAssembly engine and dictionary are
-  embedded in the HTML. Spelling and grammar run in a dedicated Blob worker;
-  it permits only the embedded WASM data-URL fetch and rejects external fetches.
-  Article voice words are supplied locally, reset when the article's word list
-  changes, and discarded from the worker when local data is cleared. No checking
-  service, account or runtime download is used.
+- **Local spellcheck and rules.** There is no embedded WebAssembly grammar
+  engine or bundled dictionary. Spelling highlights use your browser/OS
+  `spellcheck="true"` support alongside local JavaScript Clarity, Voice,
+  formatting (including Oxford comma), and Platform rules. No checking service,
+  account or runtime download is used.
 - **No CSP theater.** The portable file ships without remote resources or eval.
-  Local Blob workers handle analysis and proofreading. The threat model and
-  its limits are stated here instead of implied by headers.
+  A local Blob worker handles analysis. The threat model and its limits are
+  stated here instead of implied by headers.
 
 Reading preview uses local text and known markup only. Raw HTML stays literal;
 images are not fetched and links are shown as text. No preview network requests.
+
+- **Personal voice settings and platform targets.** Reusable writer identity,
+  voice words, avoid words, house-style replacements, formatting preferences,
+  snippets, and sample learning live under `prefs.personal` inside `prefs.json`
+  (desktop) or `localStorage` (portable HTML), layered beneath per-article
+  `reviewSettings`. Legacy `profiles/author-default.json` or
+  `blunted.profiles.v1` data is migrated read-only once on load. Settings never
+  contain API keys, tokens, or machine-local keychain references.
+- **Opt-in direct publishing (desktop only).** Blunted has no Blunted servers,
+  accounts, telemetry, or background polling. Outbound requests run only in Rust
+  (via hardened system `curl`) when you explicitly click **Test connection** or
+  **Publish** in the desktop app. The portable HTML file remains completely
+  air-gapped with zero network calls.
+  - **Secrets in OS Keychain / Credential Manager.** Connector credentials (Ghost
+    Admin API key, X OAuth 1.0a keys, Webhook token/HMAC secret) are stored in
+    macOS Keychain or Windows Credential Manager — never in `connectors.json`,
+    article files, settings exports, or library backups. Password inputs clear
+    immediately after saving.
+  - **Structurally excluded private material.** Publish payloads (`PublishPayloadV1`)
+    and dry-run previews never include `editorial` notes, cuts, keeps, preserves,
+    checkpoints, or alternatives.
+  - **Strict outbound & CLI policy.** HTTPS is required (plain `http://` only for
+    localhost when explicitly enabled), wildcard hosts and redirects are disabled,
+    and private/metadata IPs (e.g. `169.254.169.254`) are blocked post-DNS. Local
+    CLI connectors run directly without a shell, require explicit user consent,
+    verify the pinned SHA-256 digest before every run, and clear ambient secrets
+    from the child environment.
+  - **Clearing local data.** **Clear local data…** removes `articles/`, legacy
+    `platforms/` and `profiles/` directories if present, `connectors.json`,
+    related `localStorage` keys (portable HTML), and deletes all saved connector
+    secrets from the OS Keychain / Credential Manager.
+

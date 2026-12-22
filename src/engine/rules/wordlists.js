@@ -48,6 +48,48 @@ export const SIMPLER = [
 
 export const TODO_PATTERNS = ["TODO", "FIXME", "PLACEHOLDER", "XXX", "[ ... ]", "TBD"];
 
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+function escRe(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function compilePhraseMatcher(phrases) {
+  const lowered = phrases.map((p) => p.toLowerCase());
+  const byPhrase = new Map();
+  lowered.forEach((p, idx) => {
+    let arr = byPhrase.get(p);
+    if (!arr) { arr = []; byPhrase.set(p, arr); }
+    arr.push(idx);
+  });
+  const sorted = [...byPhrase.keys()].sort((a, b) => b.length - a.length);
+  const re = new RegExp(sorted.map(escRe).join("|"), "g");
+  return (text, lower) => {
+    const out = [];
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(lower)) !== null) {
+      const idx = m.index;
+      const end = idx + m[0].length;
+      const okB = idx === 0 || !WORD_CHAR_RE.test(text[idx - 1]);
+      const okA = end >= text.length || !WORD_CHAR_RE.test(text[end]);
+      if (okB && okA) {
+        const match = text.slice(idx, end);
+        for (const entryIdx of byPhrase.get(m[0])) {
+          out.push({ from: idx, to: end, match, entryIdx });
+        }
+      }
+      if (m[0].length > 1) re.lastIndex = idx + 1;
+    }
+    return out;
+  };
+}
+
+export const matchWordiness = compilePhraseMatcher(WORDINESS.map((w) => w.from));
+export const matchHedges = compilePhraseMatcher(HEDGES);
+export const matchFillers = compilePhraseMatcher(FILLER_OPENINGS);
+export const matchSimpler = compilePhraseMatcher(SIMPLER.map((s) => s.from));
+export const matchTodos = compilePhraseMatcher(TODO_PATTERNS);
+
 export function findRepeated(tokens) {
   const out = [];
   let prev = null;
@@ -55,10 +97,6 @@ export function findRepeated(tokens) {
     if (!t.eligible) { prev = null; continue; }
     const w = t.text.toLowerCase();
     if (prev && prev.word === w) {
-      // only across whitespace, not punctuation/code/paragraph boundaries
-      const between = prev.to;
-      // tokens are adjacent in token list; check original gap has no sentence-ending punct or blank line
-      void between;
       out.push({ from: prev.from, to: t.to, word: w });
     }
     prev = { word: w, from: t.from, to: t.to };

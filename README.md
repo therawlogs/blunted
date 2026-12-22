@@ -16,14 +16,12 @@ v1.1.0 adds recovery and persistence repairs. See the
 [implementation evidence and remaining acceptance](docs/implementation-evidence-2026-10-26.md)
 and [v1.1.0 notes and local app cleanup](docs/v1.1-release.md).
 
-The **v1.2.0 release** adds English spelling and grammar checking powered
-by bundled Harper, alongside Clarity and Structure. Preview the original and
-proposed text, choose a spelling alternative, then Apply one undoable change.
-American, British, Australian, Canadian and Indian English are available in
-Settings → Review. The engine and dictionary are embedded: no account, service or
-runtime download. These additions ship in v1.2.0.
-See [offline proofreading and verification](docs/offline-proofreading.md) and
-[v1.2.0 release status](docs/v1.2-release.md).
+The **v1.2.0 release** originally introduced English spelling and grammar checking
+powered by bundled Harper; see historical [offline proofreading and verification](docs/offline-proofreading.md)
+and [v1.2.0 release status](docs/v1.2-release.md). Current source replaces the
+embedded Harper WASM bundle with native OS `spellcheck="true"` plus local
+Clarity, Voice, formatting (including Oxford comma), and Platform rules — zero
+runtime downloads and a single-file portable app around ~300 KB.
 
 v1.2.1 improves placeholder contrast, adds native whole-interface zoom, repairs
 Clear confirmation accessibility and removes stale autosave errors after recovery.
@@ -66,12 +64,31 @@ reconsider. These are prompts for your judgment, not automatic corrections.
 
 ## Profiles and controls
 
-Choose Clear for general prose or Essay for longer essays. Profiles tune sentence
-and paragraph thresholds; Proofread, Clarity and Structure are separate passes.
-Review settings belong to the article. Adjust
-thresholds, tune each rule, add words that reflect your voice, or request
-suggestions from a sample. Sample suggestions require your approval. A
-highlight means **review**, not wrong. See `docs/clarity.md`.
+Choose Clear for general prose or Essay for longer essays, and configure your
+personal identity, voice words, avoid words, house-style replacements,
+formatting preferences (quotes, em-dashes, Oxford comma, bullet markers),
+sign-off/CTA snippets, and sample learning in **Settings → Review**. Sample
+suggestions require your approval. A highlight means **review**, not wrong. See
+`docs/clarity.md`.
+
+## Platform targets & opt-in direct publishing
+
+Pick a writing target (`Cmd/Ctrl+Shift+T`) from the built-in targets:
+**General**, **X Post**, **X Thread** (single buffer with `---` breaks and
+weighted 280-char counts), **X Article**, **Ghost Post**, or **Ghost Page**.
+Review includes a dedicated **Platform** pass separating blockers from
+advisories, plus **Adapt for platform…** to create linked drafts without
+changing the source.
+
+In the **desktop app**, configure opt-in connectors in **Settings → Connectors**
+and publish (`Cmd/Ctrl+Shift+P`) to **Ghost** (Admin API HS256 JWT, draft-first
+with conflict checks), **X** (OAuth 1.0a static keys, 2-step live confirmation,
+partial-thread resume), any **HTTPS Webhook** (HMAC-SHA256 signed), or a
+SHA-256-pinned **Local CLI** executable. Blunted stays offline by default with
+zero Blunted servers, secrets stay in OS Keychain / Credential Manager, and
+private `editorial` material is never included in publish payloads. The portable
+HTML build stays completely air-gapped with one-click Rich HTML, thread text,
+and frontmatter Markdown handoff.
 
 ## Download & run
 
@@ -108,9 +125,9 @@ deliberately when you want to retain the full working state. Details: `docs/priv
 
 ```sh
 node --version   # >= 20
-npm ci           # install pinned build/checking dependencies
-npm test         # engine and startup regression fixtures
-npm run build    # -> dist/index.html (~27.7 MB, including offline grammar engine)
+npm ci           # install esbuild dev dependency (0 production npm deps)
+npm test         # engine, writer, publish, and UI regression fixtures
+npm run build    # -> dist/index.html (~300 KB single-file portable app)
 ```
 
 Mac shell (Apple Silicon; needs Xcode Command Line Tools + Rust):
@@ -136,8 +153,9 @@ npm run build:tauri:win
   English scores/rules are suppressed for clearly non-English input. French
   and other languages may come later; the engine stays English-only for now.
 - Detectors are heuristics with documented false positives (`docs/rules.md`).
-  v1.2.0 adds rule/dictionary-based English spelling and grammar checks; it does
-  not add semantic rewrites, tone judgment, or citation checking.
+  Spelling uses your OS/browser `spellcheck="true"` support alongside local
+  Clarity, Voice, formatting, and Platform rules; blunted does not add semantic
+  rewrites, tone judgment, or citation checking.
 - blunted itself makes no AI requests. Where your OS offers system writing
   tools (right-click in the editor), they remain available — they run under
   your OS vendor's policy, not blunted's, and blunted sends nothing itself.
@@ -154,8 +172,8 @@ Linux binaries, code signing / Store distribution.
 Original blunted code is licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`,
 SPDX `LicenseRef-MITNC-1.0`)** — MIT-style permissive terms for everyone except
 Anthropic, PBC (source-available, not OSI Open Source); see [`LICENSE`](LICENSE).
-Distribution is through https://www.useblunted.com. Bundled Harper is Apache-2.0;
-see [third-party notices](THIRD_PARTY_NOTICES.md). Contributing:
+Distribution is through https://www.useblunted.com. See
+[third-party notices](THIRD_PARTY_NOTICES.md). Contributing:
 `CONTRIBUTING.md`. Security: `SECURITY.md`.
 
 ## Website

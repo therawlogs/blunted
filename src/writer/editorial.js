@@ -37,6 +37,133 @@ function edSafeJSON(value, seen = new Set()) {
   }
   seen.delete(value);
 }
+const SECRET_KEY_RE = /^(api[_-]?key|token|access[_-]?token|refresh[_-]?token|secret|client[_-]?secret|password|authorization|cookie|private[_-]?key|api[_-]?secret|access[_-]?token[_-]?secret)$/i;
+const TARGET_ID_RE = /^(general|[a-z0-9-]+:[a-z0-9-]+)$/;
+const VALID_ID_RE = /^[a-zA-Z0-9-]{1,100}$/;
+
+export function edHasSecretKey(value, seen = new Set()) {
+  if (!value || typeof value !== 'object' || seen.has(value)) return false;
+  seen.add(value);
+  for (const key of Object.keys(value)) {
+    if (SECRET_KEY_RE.test(key)) { seen.delete(value); return key; }
+    const nested = edHasSecretKey(value[key], seen);
+    if (nested) { seen.delete(value); return nested; }
+  }
+  seen.delete(value);
+  return false;
+}
+
+export function edValidatePlatform(platform) {
+  if (platform === undefined || platform === null) return;
+  edObject(platform, 'Article platform settings');
+  if (platform.version !== 1) throw new Error('Unsupported article platform data version.');
+  if (typeof platform.targetId !== 'string' || platform.targetId.length > 64 || !TARGET_ID_RE.test(platform.targetId)) {
+    throw new Error('Invalid platform target ID.');
+  }
+  if (platform.tier !== undefined && (typeof platform.tier !== 'string' || !/^[a-z0-9-]{1,32}$/.test(platform.tier))) {
+    throw new Error('Invalid platform tier.');
+  }
+  if (platform.metadata !== undefined) {
+    edObject(platform.metadata, 'Platform metadata');
+    for (const [k, v] of Object.entries(platform.metadata)) {
+      if (k === 'tags') {
+        if (!Array.isArray(v) || v.some(t => typeof t !== 'string')) throw new Error('Invalid platform tags.');
+      } else if (k === 'custom') {
+        edObject(v, 'Platform custom metadata');
+      } else if (v !== undefined && v !== null && typeof v !== 'string') {
+        throw new Error('Invalid platform metadata field: ' + k + '.');
+      }
+    }
+  }
+  if (platform.formatOptions !== undefined) {
+    edObject(platform.formatOptions, 'Platform format options');
+    const fo = platform.formatOptions;
+    if (fo.threadNumbering !== undefined && !['none', 'suffix-slash', 'prefix-slash', 'prefix-dot', 'thread-emoji', 'custom'].includes(fo.threadNumbering)) {
+      throw new Error('Invalid thread numbering mode.');
+    }
+    if (fo.includeNumberOnFirst !== undefined && typeof fo.includeNumberOnFirst !== 'boolean') {
+      throw new Error('Invalid includeNumberOnFirst option.');
+    }
+    if (fo.applyClarityDefaults !== undefined && typeof fo.applyClarityDefaults !== 'boolean') {
+      throw new Error('Invalid applyClarityDefaults option.');
+    }
+    for (const sf of ['customNumberingTemplate', 'signOffId', 'ctaId']) {
+      if (fo[sf] !== undefined && fo[sf] !== null && typeof fo[sf] !== 'string') {
+        throw new Error('Invalid format option: ' + sf + '.');
+      }
+    }
+  }
+}
+
+export function edValidateSourceLink(sourceLink) {
+  if (sourceLink === undefined || sourceLink === null) return;
+  edObject(sourceLink, 'Source link');
+  if (sourceLink.version !== 1) throw new Error('Unsupported source link version.');
+  if (typeof sourceLink.sourceArticleId !== 'string' || !VALID_ID_RE.test(sourceLink.sourceArticleId)) {
+    throw new Error('Invalid source article ID.');
+  }
+  for (const field of ['sourceTitle', 'sourceBodyHash', 'relation', 'createdAt']) {
+    edString(sourceLink[field], 'Source link ' + field);
+  }
+  if (sourceLink.sourceCheckpointId !== undefined && sourceLink.sourceCheckpointId !== null && typeof sourceLink.sourceCheckpointId !== 'string') {
+    throw new Error('Invalid source checkpoint ID.');
+  }
+}
+
+export function edValidateStyleOverrides(overrides) {
+  if (overrides === undefined || overrides === null) return;
+  edObject(overrides, 'Article style overrides');
+  if (overrides.version !== 1) throw new Error('Unsupported style overrides version.');
+  if (overrides.basePresetId !== undefined && overrides.basePresetId !== null && !['clear', 'essay'].includes(overrides.basePresetId)) {
+    throw new Error('Invalid base preset ID.');
+  }
+  for (const objField of ['styleTargets', 'proofreading', 'rules', 'ruleStates', 'vocabularyDelta', 'formatting']) {
+    if (overrides[objField] !== undefined) edObject(overrides[objField], 'Style override ' + objField);
+  }
+}
+
+export function edValidatePublications(publications) {
+  if (publications === undefined || publications === null) return;
+  if (!Array.isArray(publications)) throw new Error('Article publications must be an array.');
+  const seen = new Set();
+  for (const rec of publications) {
+    edObject(rec, 'Publication receipt');
+    if (typeof rec.receiptId !== 'string' || !rec.receiptId || seen.has(rec.receiptId)) {
+      throw new Error('Missing or duplicate publication receipt ID.');
+    }
+    seen.add(rec.receiptId);
+    for (const f of ['connectorId', 'connectorName', 'platformId', 'targetId', 'mode', 'status', 'contentHash', 'publishedAt', 'updatedAt']) {
+      edString(rec[f], 'Receipt ' + f);
+    }
+    if (!['draft', 'published', 'scheduled', 'partial', 'handoff', 'failed'].includes(rec.status)) {
+      throw new Error('Invalid publication receipt status.');
+    }
+    for (const opt of ['authorId', 'externalId', 'externalUrl', 'revisionToken', 'checkpointId']) {
+      if (rec[opt] !== undefined && rec[opt] !== null && typeof rec[opt] !== 'string') {
+        throw new Error('Invalid receipt ' + opt + '.');
+      }
+    }
+    if (rec.readOnly !== undefined && typeof rec.readOnly !== 'boolean') {
+      throw new Error('Invalid receipt readOnly flag.');
+    }
+    if (rec.chunks !== undefined && !Array.isArray(rec.chunks)) {
+      throw new Error('Invalid receipt chunks.');
+    }
+  }
+}
+
+function edExtensionFields(value, allowImmutable = true) {
+  if (value.authorId !== undefined && value.authorId !== null) {
+    if (typeof value.authorId !== 'string' || !VALID_ID_RE.test(value.authorId)) throw new Error('Invalid article author ID.');
+  }
+  if (value.styleOverrides !== undefined) edValidateStyleOverrides(value.styleOverrides);
+  if (value.platform !== undefined) edValidatePlatform(value.platform);
+  if (allowImmutable) {
+    if (value.publications !== undefined) edValidatePublications(value.publications);
+    if (value.sourceLink !== undefined) edValidateSourceLink(value.sourceLink);
+  }
+}
+
 function edReviewFields(value) {
   for (const field of ['ignoredRuleIds', 'ignoredTerms', 'personalWords', 'dismissedNotes']) {
     if (value[field] !== undefined && (!Array.isArray(value[field]) || value[field].some(v => typeof v !== 'string'))) throw new Error('Invalid article ' + field + '.');
@@ -47,13 +174,15 @@ function edReviewFields(value) {
 }
 function edValidateReviewSettings(settings) {
   edObject(settings, 'Article review settings');
-  const fields = ['activeProfile', 'profiles', 'spelling', 'grammar', 'proofreadingDialect', 'includeQuotes'];
+  const fields = ['activeProfile', 'profiles', 'spelling', 'grammar', 'proofreadingDialect', 'includeQuotes', 'voice', 'formatting'];
   for (const key of Object.keys(settings)) if (!fields.includes(key)) throw new Error('Unsupported article review setting: ' + key + '.');
   if (settings.activeProfile !== undefined && !['clear', 'essay'].includes(settings.activeProfile)) throw new Error('Invalid active article profile.');
   if (settings.proofreadingDialect !== undefined && !['american', 'british', 'australian', 'canadian', 'indian'].includes(settings.proofreadingDialect)) throw new Error('Invalid article proofreading dialect.');
   for (const field of ['spelling', 'grammar', 'includeQuotes']) {
     if (settings[field] !== undefined && typeof settings[field] !== 'boolean') throw new Error('Invalid article ' + field + ' setting.');
   }
+  if (settings.voice !== undefined) edObject(settings.voice, 'Article voice settings');
+  if (settings.formatting !== undefined) edObject(settings.formatting, 'Article formatting settings');
   if (settings.profiles === undefined) return;
   edObject(settings.profiles, 'Article profiles');
   const ranges = { targetGrade: [1, 35], yellowWords: [5, 100], redWords: [8, 150], yellowGrade: [1, 30], redGrade: [2, 35], minGradeWords: [5, 100] };
@@ -130,7 +259,11 @@ export function edValidateArticle(article) {
   edObject(article, 'Article'); edSafeJSON(article);
   if (typeof article.id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(article.id)) throw new Error('Invalid article ID.');
   for (const field of ['title', 'body', 'createdAt', 'updatedAt']) edString(article[field], 'Article ' + field);
-  edReviewFields(article); edValidateState(article.editorial);
+  edReviewFields(article); edExtensionFields(article, true); edValidateState(article.editorial);
+  if (article.platform !== undefined || article.styleOverrides !== undefined || article.publications !== undefined || article.sourceLink !== undefined || article.authorId !== undefined) {
+    const badKey = edHasSecretKey(article);
+    if (badKey) throw new Error('Article data must not contain secret field: ' + badKey + '.');
+  }
   return true;
 }
 export function edEnsure(article) {
@@ -222,10 +355,12 @@ export function edAlternativeStale(article) {
   const alternative = article.editorial && article.editorial.alternative;
   return !!alternative && (alternative.status !== 'draft' || alternative.articleId !== article.id || alternative.baseTitle !== article.title || alternative.baseBody !== article.body);
 }
+const CHECKPOINT_EXT_FIELDS = ['modeId', 'reviewSettings', 'ruleOverrides', 'ignoredRuleIds', 'ignoredTerms', 'personalWords', 'dismissedNotes', 'authorId', 'styleOverrides', 'platform'];
+
 export function edCheckpoint(article, name, id, now) {
   edValidateArticle(article);
   const snapshot = { title: article.title, body: article.body };
-  for (const field of ['modeId', 'reviewSettings', 'ruleOverrides', 'ignoredRuleIds', 'ignoredTerms', 'personalWords', 'dismissedNotes']) {
+  for (const field of CHECKPOINT_EXT_FIELDS) {
     if (article[field] !== undefined) snapshot[field] = edClone(article[field]);
   }
   snapshot.editorial = edClone(edEnsure(article));
@@ -238,17 +373,28 @@ export function edRestoreCheckpoint(article, checkpoint) {
   edValidateArticle(article);
   edValidate({ ...edEmpty(), checkpoints: [checkpoint] });
   const next = edClone(article), history = edClone(edEnsure(article).checkpoints);
-  for (const field of ['modeId', 'reviewSettings', 'ruleOverrides', 'ignoredRuleIds', 'ignoredTerms', 'personalWords', 'dismissedNotes']) delete next[field];
-  for (const field of ['title', 'body', 'modeId', 'reviewSettings', 'ruleOverrides', 'ignoredRuleIds', 'ignoredTerms', 'personalWords', 'dismissedNotes', 'editorial']) {
+  const keptPublications = article.publications !== undefined ? edClone(article.publications) : undefined;
+  const keptSourceLink = article.sourceLink !== undefined ? edClone(article.sourceLink) : undefined;
+  for (const field of CHECKPOINT_EXT_FIELDS) delete next[field];
+  for (const field of ['title', 'body', ...CHECKPOINT_EXT_FIELDS, 'editorial']) {
     if (checkpoint.snapshot[field] !== undefined) next[field] = edClone(checkpoint.snapshot[field]);
   }
+  if (keptPublications !== undefined) next.publications = keptPublications;
+  else delete next.publications;
+  if (keptSourceLink !== undefined) next.sourceLink = keptSourceLink;
+  else delete next.sourceLink;
   next.editorial.checkpoints = history;
   edReconcile(next);
   return next;
 }
-export function edWorkingCopy(article) {
+export function edWorkingCopy(article, authorProfileSnapshot = undefined) {
   edValidateArticle(article);
-  return { app: 'blunted-article', version: 1, article: edClone(article) };
+  const env = { app: 'blunted-article', version: 1, article: edClone(article) };
+  if (authorProfileSnapshot !== undefined && authorProfileSnapshot !== null) {
+    if (edHasSecretKey(authorProfileSnapshot)) throw new Error('Author profile snapshot must not contain secrets.');
+    env.authorProfileSnapshot = edClone(authorProfileSnapshot);
+  }
+  return env;
 }
 export function edImportWorkingCopy(value, newId) {
   edObject(value, 'Working copy');
@@ -258,6 +404,9 @@ export function edImportWorkingCopy(value, newId) {
   const article = edClone(value.article);
   article.id = newId;
   delete article.trashedAt;
+  if (Array.isArray(article.publications)) {
+    article.publications = article.publications.map(rec => ({ ...rec, readOnly: true }));
+  }
   const editorial = edEnsure(article);
   if (editorial.alternative) editorial.alternative.articleId = newId;
   for (const checkpoint of editorial.checkpoints) {
