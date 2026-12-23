@@ -34,8 +34,8 @@ The project Ignored Build Step is `git diff --quiet HEAD^ HEAD -- .`, executed i
 
 Desktop Mac/Windows builds remain separate GitHub Actions workflows triggered by version tags or manual dispatch; Vercel does not run Cargo, Tauri or the root npm build. Root JavaScript CI still runs normally.
 
-The v2.1.0 buttons link to GitHub Releases (`https://github.com/therawlogs/blunted/releases/latest`) for `blunted_2.1.0_aarch64.dmg` (SHA-256 `a68500fcb8d62aebac73acb118e585d57bcc42aff1d0cf8019466db1f6cbc40b`) and `blunted_2.1.0_x64-setup.exe` (SHA-256 `f4e8eee618d7205eeeeaf75c7dd28fcfcc88abd6b97673d4e5d64b7bd00817ce`). The release-status page (`/release-v2.1.html`) discloses pending native and human acceptance.
+The v2.2.0 buttons link directly to the GitHub Release assets (`https://github.com/therawlogs/blunted/releases/download/v2.2.0/blunted_2.2.0_aarch64.dmg`, SHA-256 `2bfccf58a0df8db8140280fe6ea9db8a43562eb433d727dc0854801eaa171a34`, and `https://github.com/therawlogs/blunted/releases/download/v2.2.0/blunted_2.2.0_x64-setup.exe`, SHA-256 `52daa61a02cccf7ba97db4000e110e1480d8e4d866028836ca5ed217602a2e0a`). The release-status page (`/release-v2.2.html`) also lists portable `index.html` (`e0fc563f4d8be71b0506585bc49cad244a5d8d345ae3324fc79420b517d763cc`) and discloses pending native and human acceptance.
 
 ## License and crawlers
 
-`public/index.html` and `public/release-v2.1.html` link to the public GitHub repository (https://github.com/therawlogs/blunted) and the **MIT + NO CLAUDE License (`MITNC-1.0`)** (source-available, not OSI Open Source). `public/robots.txt` disallows Anthropic crawlers (`ClaudeBot`, `Claude-Web`, `Claude-User`, `Claude-SearchBot`, and `anthropic-ai`) to align the website with `MITNC-1.0`.
+`public/index.html` and `public/release-v2.2.html` link to the public GitHub repository (https://github.com/therawlogs/blunted) and the **MIT + NO CLAUDE License (`MITNC-1.0`)** (source-available, not OSI Open Source). `public/robots.txt` disallows Anthropic crawlers (`ClaudeBot`, `Claude-Web`, `Claude-User`, `Claude-SearchBot`, and `anthropic-ai`) to align the website with `MITNC-1.0`.
