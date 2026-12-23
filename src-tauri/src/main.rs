@@ -240,13 +240,20 @@ async fn blunted_open_file(app: AppHandle) -> Result<Option<OpenFile>, String> {
     match picked {
         None => Ok(None),
         Some(path) => {
-            let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            let content = tauri::async_runtime::spawn_blocking(move || {
+                let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+                Ok::<_, String>((
+                    path.file_name()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "untitled".to_string()),
+                    content,
+                ))
+            })
+            .await
+            .map_err(|e| e.to_string())??;
             Ok(Some(OpenFile {
-                name: path
-                    .file_name()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "untitled".to_string()),
-                content,
+                name: content.0,
+                content: content.1,
             }))
         }
     }
@@ -267,7 +274,11 @@ async fn blunted_save_as(app: AppHandle, name: String, content: String) -> Resul
     match picked {
         None => Ok(false), // user cancelled — not an error
         Some(path) => {
-            fs::write(&path, content).map_err(|e| e.to_string())?;
+            tauri::async_runtime::spawn_blocking(move || {
+                fs::write(&path, content).map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|e| e.to_string())??;
             Ok(true)
         }
     }
@@ -379,8 +390,8 @@ async fn blunted_connector_clear_secret(id: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn blunted_connector_test(app: AppHandle, id: String) -> Result<publish::TestResult, String> {
-    let cfg = load_connector_by_id(&app, &id)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let cfg = load_connector_by_id(&app, &id)?;
         publish::drivers::run_test(
             &cfg,
             &publish::store::KeyringSecretStore,
@@ -398,8 +409,12 @@ async fn blunted_publish_dry_run(
     connector_id: String,
     payload: publish::PublishPayload,
 ) -> Result<publish::DryRunPreview, String> {
-    let cfg = load_connector_by_id(&app, &connector_id)?;
-    publish::drivers::run_dry_run(&cfg, &payload).map_err(String::from)
+    tauri::async_runtime::spawn_blocking(move || {
+        let cfg = load_connector_by_id(&app, &connector_id)?;
+        publish::drivers::run_dry_run(&cfg, &payload).map_err(String::from)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -409,11 +424,10 @@ async fn blunted_publish_execute(
     payload: publish::PublishPayload,
     resume: Option<publish::ResumeThreadContext>,
 ) -> Result<publish::PublishReceipt, String> {
-    let cfg = load_connector_by_id(&app, &connector_id)?;
-    let emit_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let cfg = load_connector_by_id(&app, &connector_id)?;
         let mut on_chunk = |chunk: &publish::ChunkReceipt| {
-            let _ = emit_app.emit("blunted-publish-progress", chunk);
+            let _ = app.emit("blunted-publish-progress", chunk);
         };
         publish::drivers::run_publish(
             &cfg,
@@ -438,9 +452,12 @@ async fn blunted_cli_pick_and_hash(app: AppHandle) -> Result<Option<CliPickResul
     let Some(path) = picked else {
         return Ok(None);
     };
-    let sha256 = publish::crypto::sha256_file(&path)?;
+    let display_path = path.to_string_lossy().into_owned();
+    let sha256 = tauri::async_runtime::spawn_blocking(move || publish::crypto::sha256_file(&path))
+        .await
+        .map_err(|e| e.to_string())??;
     Ok(Some(CliPickResult {
-        path: path.to_string_lossy().into_owned(),
+        path: display_path,
         sha256,
     }))
 }

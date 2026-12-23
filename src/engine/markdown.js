@@ -2,9 +2,29 @@
 // Never deletes text or changes length; returns offset ranges into original string.
 // Offsets are half-open UTF-16 indices matching textarea selectionStart/End.
 
+import { inRanges } from "./rules/helpers.js";
+
 function escapeRegexLocal(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+const FM_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n(---|\.\.\.)[ \t]*(\r?\n|$)/;
+const FENCE_RE = /(^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\2[ \t]*(?=\n|$)/g;
+const INLINE_RE = /`[^`\n]+`/g;
+const ATX_RE = /^\s{0,3}#{1,6}\s+\S/;
+const SETEXT_RE = /^\s{0,3}(=+|-+)\s*$/;
+const HR_RE = /^\s{0,3}(?:\*{3,}|_{3,})\s*$/;
+const QUOTE_RE = /^\s{0,3}>\s?/;
+const REF_RE = /^\s{0,3}\[[^\]]+\]:\s*\S/;
+const TAG_RE = /<[^<>\n]+>/g;
+const LINK_RE = /(!?)\[([^\]\n]*)\]\(([^)\n]*)\)/g;
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>\]\)`]+/g;
+const AUTO_RE = /<(https?:\/\/[^<>\s]+)>/g;
+const SOCIAL_SPECS = [
+  { re: /(^|[^\p{L}\p{N}_])(@[a-zA-Z0-9_]{1,30})/gu, kind: "social-mention", ch: "@" },
+  { re: /(^|[^\p{L}\p{N}_#&])(#[a-zA-Z_][\p{L}\p{N}_]{0,60})/gu, kind: "social-hashtag", ch: "#" },
+  { re: /(^|[^\p{L}\p{N}_$])(\$[A-Z]{1,6}(?![\p{L}\p{N}_]))/gu, kind: "social-cashtag", ch: "$" },
+];
 
 export function scanDocument(text, opts = {}) {
   const excluded = []; // {from,to,kind}
@@ -25,150 +45,173 @@ export function scanDocument(text, opts = {}) {
 
   // 1. YAML frontmatter at document start: ---\n...\n--- (or ...\n)
   if (text.startsWith("---\n") || text.startsWith("---\r\n")) {
-    const m = text.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n(---|\.\.\.)[ \t]*(\r?\n|$)/);
+    const m = text.match(FM_RE);
     if (m && m[0]) push(0, m[0].length, "frontmatter");
   }
 
   // 2. Fenced code blocks (``` and ~~~), info strings included.
-  const fenceRe = /(^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\2[ \t]*(?=\n|$)/g;
   let m;
-  while ((m = fenceRe.exec(text)) !== null) {
-    const start = m.index + (m[1] ? m[1].length : 0);
-    push(start, start + m[0].length - (m[1] ? m[1].length : 0), "fenced-code");
+  if (text.indexOf("```") !== -1 || text.indexOf("~~~") !== -1) {
+    FENCE_RE.lastIndex = 0;
+    while ((m = FENCE_RE.exec(text)) !== null) {
+      const start = m.index + (m[1] ? m[1].length : 0);
+      push(start, start + m[0].length - (m[1] ? m[1].length : 0), "fenced-code");
+    }
   }
 
   // 3. Inline code spans (`code`), simple single-line matcher.
-  const inlineRe = /`[^`\n]+`/g;
-  while ((m = inlineRe.exec(text)) !== null) {
-    if (!isInside(text, excluded, m.index)) push(m.index, m.index + m[0].length, "inline-code");
-  }
-
-  // helper: line-based scan for headings, quotes, refs, html blocks, part breaks
-  const lines = [];
-  {
-    let pos = 0;
-    for (const part of text.split(/(?<=\n)/)) {
-      lines.push({ start: pos, text: part });
-      pos += part.length;
+  if (text.indexOf("`") !== -1) {
+    INLINE_RE.lastIndex = 0;
+    while ((m = INLINE_RE.exec(text)) !== null) {
+      if (!isInsideSorted(excluded, m.index)) push(m.index, m.index + m[0].length, "inline-code");
     }
   }
+
+  // Snapshot sorted pre-existing exclusions (frontmatter, fenced-code, inline-code) for O(1) cursor check during line scan.
+  const preEx = excluded.length > 1 ? excluded.slice().sort((a, b) => a.from - b.from || a.to - b.to) : excluded.slice();
+  const hasAngle = text.indexOf("<") !== -1;
+  let preIdx = 0;
+  const inPreEx = (idx) => {
+    while (preIdx < preEx.length && preEx[preIdx].to <= idx) preIdx++;
+    return preIdx < preEx.length && idx >= preEx[preIdx].from && idx < preEx[preIdx].to;
+  };
+  const inPreExAt = (idx) => {
+    let lo = 0, hi = preEx.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const r = preEx[mid];
+      if (r.to <= idx) lo = mid + 1;
+      else if (r.from > idx) hi = mid - 1;
+      else return true;
+    }
+    return false;
+  };
 
   let prevProseLine = null;
-  for (const { start, text: line } of lines) {
-    const stripped = line.replace(/\r?\n$/, "");
-    // Explicit multipart break (e.g. thread `---`) takes precedence over Setext underline
-    if (partSepRe && partSepRe.test(stripped) && !isInsideNonHeading(excluded, start)) {
-      partBreakRanges.push({ from: start, to: start + line.length, kind: "part-break" });
-      push(start, start + line.length, "part-break");
+  let pos = 0;
+  const len = text.length;
+  while (pos < len) {
+    const nl = text.indexOf("\n", pos);
+    const end = nl === -1 ? len : nl + 1;
+    const rawEnd = nl === -1 ? len : (nl > pos && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl);
+    const stripped = text.slice(pos, rawEnd);
+    const blocked = preEx.length > 0 && inPreEx(pos);
+
+    if (partSepRe && !blocked && partSepRe.test(stripped)) {
+      partBreakRanges.push({ from: pos, to: end, kind: "part-break" });
+      push(pos, end, "part-break");
       prevProseLine = null;
+      pos = end;
       continue;
     }
-    // ATX headings: # .. ######
-    const hm = stripped.match(/^\s{0,3}#{1,6}\s+\S/);
-    if (hm && !isInsideNonHeading(excluded, start)) {
-      headings.push({ from: start, to: start + line.length, kind: "heading" });
-      push(start, start + line.length, "heading");
-      const tagReH = /<[^<>\n]+>/g;
-      let tmh;
-      while ((tmh = tagReH.exec(line)) !== null) {
-        const a = start + tmh.index, b = a + tmh[0].length;
-        if (!isInsideNonHeading(excluded, a)) push(a, b, "html-tag");
-      }
-      prevProseLine = null;
-      continue;
-    }
-    // Setext underline (=== / ---) vs horizontal rule (---)
-    if (/^\s{0,3}(=+|-+)\s*$/.test(stripped) && stripped.trim().length > 0) {
-      if (!isInsideNonHeading(excluded, start)) {
-        if (prevProseLine && !disableSetext) {
-          headings.push({ from: prevProseLine.from, to: start + line.length, kind: "heading" });
-          push(prevProseLine.from, prevProseLine.to, "heading");
-          push(start, start + line.length, "heading-underline");
-        } else {
-          push(start, start + line.length, "hr");
+    if (!blocked && stripped.indexOf("#") !== -1 && ATX_RE.test(stripped)) {
+      headings.push({ from: pos, to: end, kind: "heading" });
+      push(pos, end, "heading");
+      if (hasAngle && stripped.indexOf("<") !== -1) {
+        TAG_RE.lastIndex = 0;
+        let tmh;
+        while ((tmh = TAG_RE.exec(stripped)) !== null) {
+          const a = pos + tmh.index, b = a + tmh[0].length;
+          if (!inPreExAt(a)) push(a, b, "html-tag");
         }
       }
       prevProseLine = null;
+      pos = end;
       continue;
     }
-    // Thematic breaks with * or _
-    if (/^\s{0,3}(?:\*{3,}|_{3,})\s*$/.test(stripped)) {
-      if (!isInsideNonHeading(excluded, start)) push(start, start + line.length, "hr");
+    if ((stripped.indexOf("-") !== -1 || stripped.indexOf("=") !== -1) && SETEXT_RE.test(stripped)) {
+      if (!blocked) {
+        if (prevProseLine && !disableSetext) {
+          headings.push({ from: prevProseLine.from, to: end, kind: "heading" });
+          push(prevProseLine.from, prevProseLine.to, "heading");
+          push(pos, end, "heading-underline");
+        } else {
+          push(pos, end, "hr");
+        }
+      }
       prevProseLine = null;
+      pos = end;
       continue;
     }
-    // Block quotes: lines starting with optional spaces + >
-    if (/^\s{0,3}>\s?/.test(stripped)) {
-      quotes.push({ from: start, to: start + line.length, kind: "quote" });
+    if ((stripped.indexOf("*") !== -1 || stripped.indexOf("_") !== -1) && HR_RE.test(stripped)) {
+      if (!blocked) push(pos, end, "hr");
       prevProseLine = null;
+      pos = end;
       continue;
     }
-    // Reference definitions: [label]: url "title"
-    if (/^\s{0,3}\[[^\]]+\]:\s*\S/.test(stripped)) {
-      if (!isInsideNonHeading(excluded, start)) push(start, start + line.length, "ref-def");
+    if (stripped.indexOf(">") !== -1 && QUOTE_RE.test(stripped)) {
+      quotes.push({ from: pos, to: end, kind: "quote" });
       prevProseLine = null;
+      pos = end;
       continue;
     }
-    // HTML tags: exclude tag spans <...>, keep inner text eligible.
-    const tagRe = /<[^<>\n]+>/g;
-    let tm;
-    while ((tm = tagRe.exec(line)) !== null) {
-      const a = start + tm.index, b = a + tm[0].length;
-      if (!isInsideNonHeading(excluded, a)) push(a, b, "html-tag");
+    if (stripped.indexOf("]:") !== -1 && REF_RE.test(stripped)) {
+      if (!blocked) push(pos, end, "ref-def");
+      prevProseLine = null;
+      pos = end;
+      continue;
     }
-    prevProseLine = stripped.trim().length > 0 && !isInsideNonHeading(excluded, start)
-      ? { from: start, to: start + line.length }
-      : null;
+    if (hasAngle && stripped.indexOf("<") !== -1) {
+      TAG_RE.lastIndex = 0;
+      let tm;
+      while ((tm = TAG_RE.exec(stripped)) !== null) {
+        const a = pos + tm.index, b = a + tm[0].length;
+        if (!inPreExAt(a)) push(a, b, "html-tag");
+      }
+    }
+    prevProseLine = !blocked && stripped.trim().length > 0 ? { from: pos, to: end } : null;
+    pos = end;
   }
 
-  // 4. Links: [label](destination) — exclude destination, keep label.
-  // Images: ![alt](src) — same handling (alt stays eligible, src excluded)
-  const linkRe = /(!?)\[([^\]\n]*)\]\(([^)\n]*)\)/g;
-  while ((m = linkRe.exec(text)) !== null) {
-    if (isInsideNonHeading(excluded, m.index)) continue;
-    const isImg = m[1] === "!";
-    const full = m[0];
-    const parenIdx = m.index + full.indexOf("](");
-    const destStart = parenIdx + 2;
-    const destEnd = m.index + full.length - 1;
-    push(destStart, destEnd, isImg ? "media-src" : "link-destination");
-    if (isImg) {
-      mediaRanges.push({
-        from: m.index,
-        to: m.index + full.length,
-        altFrom: m.index + 2,
-        altTo: m.index + 2 + m[2].length,
-        kind: "media",
-      });
+  // Sort non-heading exclusions for O(log E) lookup in phases 4-6.
+  const nonHeadingEx = excluded.filter((r) => r.kind !== "heading" && r.kind !== "heading-underline");
+  nonHeadingEx.sort((a, b) => a.from - b.from || a.to - b.to);
+
+  // 4. Links & Images
+  if (text.indexOf("](") !== -1) {
+    LINK_RE.lastIndex = 0;
+    while ((m = LINK_RE.exec(text)) !== null) {
+      if (inRanges(nonHeadingEx, m.index, m.index + 1)) continue;
+      const isImg = m[1] === "!";
+      const full = m[0];
+      const destStart = m.index + full.indexOf("](") + 2;
+      const destEnd = m.index + full.length - 1;
+      push(destStart, destEnd, isImg ? "media-src" : "link-destination");
+      if (isImg) {
+        mediaRanges.push({
+          from: m.index, to: m.index + full.length,
+          altFrom: m.index + 2, altTo: m.index + 2 + m[2].length, kind: "media",
+        });
+      }
     }
   }
 
-  // 5. Bare URLs: https?://... and www....
-  const urlRe = /\b(?:https?:\/\/|www\.)[^\s<>\]\)`]+/g;
-  while ((m = urlRe.exec(text)) !== null) {
-    if (!isInsideNonHeading(excluded, m.index)) push(m.index, m.index + m[0].length, "url");
+  // 5. Bare URLs & autolinks
+  if (text.indexOf("://") !== -1 || text.indexOf("www.") !== -1) {
+    URL_RE.lastIndex = 0;
+    while ((m = URL_RE.exec(text)) !== null) {
+      if (!inRanges(nonHeadingEx, m.index, m.index + 1)) push(m.index, m.index + m[0].length, "url");
+    }
   }
-  // Autolinks <https://...>
-  const autoRe = /<(https?:\/\/[^<>\s]+)>/g;
-  while ((m = autoRe.exec(text)) !== null) {
-    if (isInsideNonHeading(excluded, m.index)) continue;
-    push(m.index, m.index + 1, "html-tag");
-    push(m.index + m[0].length - 1, m.index + m[0].length, "html-tag");
+  if (hasAngle && text.indexOf("<http") !== -1) {
+    AUTO_RE.lastIndex = 0;
+    while ((m = AUTO_RE.exec(text)) !== null) {
+      if (inRanges(nonHeadingEx, m.index, m.index + 1)) continue;
+      push(m.index, m.index + 1, "html-tag");
+      push(m.index + m[0].length - 1, m.index + m[0].length, "html-tag");
+    }
   }
 
   // 6. Optional social entities (@mentions, #hashtags, $cashtags) excluded from checks
   if (opts && opts.excludeSocialEntities) {
-    const socialSpecs = [
-      { re: /(^|[^\p{L}\p{N}_])(@[a-zA-Z0-9_]{1,30})/gu, kind: "social-mention" },
-      { re: /(^|[^\p{L}\p{N}_#&])(#[a-zA-Z_][\p{L}\p{N}_]{0,60})/gu, kind: "social-hashtag" },
-      { re: /(^|[^\p{L}\p{N}_$])(\$[A-Z]{1,6}(?![\p{L}\p{N}_]))/gu, kind: "social-cashtag" },
-    ];
-    for (const spec of socialSpecs) {
+    for (const spec of SOCIAL_SPECS) {
+      if (text.indexOf(spec.ch) === -1) continue;
+      spec.re.lastIndex = 0;
       let sm;
       while ((sm = spec.re.exec(text)) !== null) {
         const a = sm.index + sm[1].length;
         const b = a + sm[2].length;
-        if (!isInsideNonHeading(excluded, a)) {
+        if (!inRanges(nonHeadingEx, a, a + 1)) {
           socialRanges.push({ from: a, to: b, kind: spec.kind });
           push(a, b, spec.kind);
         }
@@ -186,29 +229,34 @@ export function scanDocument(text, opts = {}) {
   return result;
 }
 
-function isInside(text, ranges, idx) {
-  for (const r of ranges) if (idx >= r.from && idx < r.to) return true;
-  return false;
-}
-
-function isInsideNonHeading(ranges, idx) {
-  for (const r of ranges) {
-    if (r.kind === "heading" || r.kind === "heading-underline") continue;
-    if (idx >= r.from && idx < r.to) return true;
+function isInsideSorted(ranges, idx) {
+  for (let i = 0; i < ranges.length; i++) {
+    if (idx >= ranges[i].from && idx < ranges[i].to) return true;
   }
   return false;
 }
 
 export function isExcluded(ranges, from, to) {
-  for (const r of ranges) {
-    if (from < r.to && to > r.from) return true;
-  }
-  return false;
+  return inRanges(ranges, from, to);
 }
 
 export function rangeOverlap(ranges, from, to) {
-  for (const r of ranges) {
-    if (from < r.to && to > r.from) return r;
+  const len = ranges.length;
+  if (!len) return null;
+  if (len <= 8) {
+    for (let i = 0; i < len; i++) if (from < ranges[i].to && to > ranges[i].from) return ranges[i];
+    return null;
+  }
+  let lo = 0, hi = len - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const r = ranges[mid];
+    if (r.to <= from) lo = mid + 1;
+    else if (r.from >= to) hi = mid - 1;
+    else return r;
+  }
+  for (let i = hi; i >= 0 && ranges[i].from < to; i--) {
+    if (ranges[i].to > from) return ranges[i];
   }
   return null;
 }

@@ -28,7 +28,7 @@ class Node {
   constructor(tag='div') { this.tagName=tag.toUpperCase(); this.dataset={}; this.style={setProperty(){}}; this.listeners={}; this.children=[]; this.value=''; this.checked=false; this.hidden=false; this.disabled=false; this.selectionStart=0; this.selectionEnd=0; this.scrollTop=0; this.scrollLeft=0; this.attrs={}; this.classList={add(){},remove(){},toggle(){}}; }
   set textContent(v) { this.text=String(v); this.children=[]; }
   get textContent() { return (this.text||'')+this.children.map(n=>n.textContent).join(''); }
-  appendChild(n) { this.children.push(n); return n; }
+  appendChild(n) { if (n && n.tagName === 'FRAGMENT') { this.children.push(...n.children); n.children = []; return n; } this.children.push(n); return n; }
   addEventListener(type,cb) { (this.listeners[type]||=[]).push(cb); }
   async fire(type,extra={}) { for(const cb of this.listeners[type]||[]) await cb({target:this,preventDefault(){},stopPropagation(){},...extra}); }
   setAttribute(k,v) {this.attrs[k]=v;}

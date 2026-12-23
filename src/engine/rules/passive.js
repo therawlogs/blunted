@@ -51,7 +51,10 @@ export function findPassive(text, sentenceGroups) {
   // sentenceGroups: [{from, to, toks}] with toks pre-grouped in one pass.
   for (const g of sentenceGroups) {
     const toks = g.toks;
-    const lower = toks.map((t) => t.text.toLowerCase().replace(/’/g, "'"));
+    const lower = toks.map((t) => {
+      const w = t._lower || t.text.toLowerCase();
+      return w.indexOf("’") === -1 ? w : w.replace(/’/g, "'");
+    });
     for (let i = 0; i < toks.length; i++) {
       const w = lower[i];
       let j = i + 1;

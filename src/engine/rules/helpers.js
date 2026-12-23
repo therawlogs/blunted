@@ -9,6 +9,7 @@ export function makeIssue({ ruleId, category, severity = "review", confidence = 
 }
 
 export function dedupeSort(issues) {
+  if (issues.length <= 1) return issues;
   const seen = new Set();
   const out = [];
   for (const i of issues) {
@@ -25,6 +26,14 @@ function severityRank(s) {
   return s === "limit" ? 0 : s === "review" ? 1 : 2;
 }
 
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+export function isWordCharAt(text, idx) {
+  if (idx < 0 || idx >= text.length) return false;
+  const c = text.charCodeAt(idx);
+  if (c < 128) return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+  return WORD_CHAR_RE.test(text[idx]);
+}
+
 // Find all case-insensitive matches of phrases with word boundaries, UTF-16 offsets.
 export function findPhrases(text, phrases, { from = 0, to = text.length, lower = text.toLowerCase() } = {}) {
   const out = [];
@@ -32,11 +41,9 @@ export function findPhrases(text, phrases, { from = 0, to = text.length, lower =
     const needle = p.toLowerCase();
     let idx = lower.indexOf(needle, from);
     while (idx !== -1 && idx + needle.length <= to) {
-      const before = text[idx - 1];
-      const after = text[idx + needle.length];
-      const okB = idx === 0 || !/[\p{L}\p{N}]/u.test(before);
-      const okA = idx + needle.length >= text.length || !/[\p{L}\p{N}]/u.test(after);
-      if (okB && okA) out.push({ from: idx, to: idx + needle.length, match: text.slice(idx, idx + needle.length) });
+      if (!isWordCharAt(text, idx - 1) && !isWordCharAt(text, idx + needle.length)) {
+        out.push({ from: idx, to: idx + needle.length, match: text.slice(idx, idx + needle.length) });
+      }
       idx = lower.indexOf(needle, idx + 1);
     }
   }
@@ -68,6 +75,26 @@ export function inRanges(ranges, from, to) {
   // Check neighbors in case distinct kinds overlap with slightly different spans.
   for (let i = hi; i >= 0 && ranges[i].from < to; i--) {
     if (ranges[i].to > from) return true;
+  }
+  return false;
+}
+
+export function insideRanges(ranges, from, to) {
+  const len = ranges.length;
+  if (!len) return false;
+  if (len <= 8) {
+    for (let i = 0; i < len; i++) if (from >= ranges[i].from && to <= ranges[i].to) return true;
+    return false;
+  }
+  let lo = 0, hi = len - 1, hit = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (ranges[mid].from <= from) { hit = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  for (let i = hit; i >= 0; i--) {
+    if (ranges[i].to >= to) return true;
+    if (ranges[i].to <= from) break;
   }
   return false;
 }

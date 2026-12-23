@@ -76,33 +76,35 @@ window.BluntedPlatformUI = (host) => {
     return browserCopyRichHtml(html, plainText);
   }
 
-  // ---- Active-post fast O(current post) counter for typing hot path ----
+  // ---- Active-post counter reusing Engine.splitParts (respects frontmatter/fences) ----
   function sliceActivePost(text, caret, separator) {
     if (!separator) return { index: 0, total: 1, text: text, from: 0, to: text.length };
-    var lines = text.split("\n");
-    var offsets = [];
-    var pos = 0;
-    for (var i = 0; i < lines.length; i++) {
-      var raw = lines[i].replace(/\r$/, "");
-      var trimmed = raw.trim();
-      if (trimmed === separator) {
-        offsets.push({ from: pos, to: pos + lines[i].length + (i < lines.length - 1 ? 1 : 0) });
+    var E = Engine();
+    var parts;
+    if (E.splitParts) {
+      var la = host.getLastAnalysis ? host.getLastAnalysis() : null;
+      parts = E.splitParts(text, separator, (la && la.excludedRanges) || []);
+    } else {
+      var lines = text.split("\n"), offsets = [], pos = 0;
+      for (var i = 0; i < lines.length; i++) {
+        var step = lines[i].length + (i < lines.length - 1 ? 1 : 0);
+        if (lines[i].replace(/\r$/, "").trim() === separator) offsets.push({ from: pos, to: pos + step });
+        pos += step;
       }
-      pos += lines[i].length + (i < lines.length - 1 ? 1 : 0);
-    }
-    var total = offsets.length + 1;
-    var idx = 0;
-    var pFrom = 0, pTo = text.length;
-    for (var j = 0; j < offsets.length; j++) {
-      if (caret >= offsets[j].to) {
-        idx = j + 1;
-        pFrom = offsets[j].to;
-      } else {
-        pTo = offsets[j].from;
-        break;
+      parts = [];
+      var cur = 0;
+      for (var j = 0; j <= offsets.length; j++) {
+        var b = offsets[j] || null, end = b ? b.from : text.length;
+        parts.push({ index: j, from: cur, to: end, rawMarkdown: text.slice(cur, end).trim() });
+        if (b) cur = b.to;
       }
     }
-    return { index: idx, total: total, text: text.slice(pFrom, pTo).trim(), from: pFrom, to: pTo };
+    var active = parts[0] || { index: 0, from: 0, to: text.length, rawMarkdown: text };
+    for (var k = 0; k < parts.length; k++) {
+      if (caret >= parts[k].from) active = parts[k];
+      else break;
+    }
+    return { index: active.index, total: parts.length, text: active.rawMarkdown, from: active.from, to: active.to };
   }
 
   var statusDom = null;
@@ -144,7 +146,7 @@ window.BluntedPlatformUI = (host) => {
     var receiptsBtn = btn(slot, "statusReceipts", "", "status-platform-btn", () => {
       if (host.openPublish) host.openPublish("receipts");
     });
-    statusDom = { slot: slot, ring: ring, fg: fg, countBtn: countBtn, addBreakBtn: addBreakBtn, overJumpBtn: overJumpBtn, overJumpState: overJumpState, receiptsBtn: receiptsBtn };
+    statusDom = { slot: slot, ring: ring, fg: fg, countBtn: countBtn, addBreakBtn: addBreakBtn, overJumpBtn: overJumpBtn, overJumpState: overJumpState, receiptsBtn: receiptsBtn, lastOffset: "", lastClass: "", lastTitle: "" };
     return statusDom;
   }
 
@@ -154,7 +156,7 @@ window.BluntedPlatformUI = (host) => {
     if (!slot) return;
     var target = currentTarget();
     if (target.id === "general") {
-      slot.textContent = "";
+      if (slot.textContent) slot.textContent = "";
       statusDom = null;
       slot.hidden = true;
       if (sep) sep.hidden = true;
@@ -184,7 +186,8 @@ window.BluntedPlatformUI = (host) => {
     if (measured.max > 0) {
       dom.ring.hidden = false;
       var pct = Math.min(1, measured.weighted / measured.max);
-      dom.fg.setAttribute("stroke-dashoffset", String(RING_CIRC * (1 - pct)));
+      var dash = String(RING_CIRC * (1 - pct));
+      if (dom.lastOffset !== dash) { dom.fg.setAttribute("stroke-dashoffset", dash); dom.lastOffset = dash; }
       dom.ring.classList.toggle("is-over", measured.overBy > 0);
       dom.ring.classList.toggle("is-warn", measured.overBy <= 0 && measured.max - measured.weighted <= 20);
     } else {
@@ -203,8 +206,10 @@ window.BluntedPlatformUI = (host) => {
     }
 
     if (dom.countBtn.textContent !== textLabel) dom.countBtn.textContent = textLabel;
-    dom.countBtn.className = "status-platform-btn" + (measured.overBy > 0 ? " is-over" : "");
-    dom.countBtn.setAttribute("title", mp ? "Open thread post navigator" : "Switch platform target");
+    var nextClass = "status-platform-btn" + (measured.overBy > 0 ? " is-over" : "");
+    if (dom.lastClass !== nextClass) { dom.countBtn.className = nextClass; dom.lastClass = nextClass; }
+    var nextTitle = mp ? "Open thread post navigator" : "Switch platform target";
+    if (dom.lastTitle !== nextTitle) { dom.countBtn.setAttribute("title", nextTitle); dom.lastTitle = nextTitle; }
     dom.addBreakBtn.hidden = !mp;
 
     var pReport = analysisResult && analysisResult.platform;
@@ -292,23 +297,44 @@ window.BluntedPlatformUI = (host) => {
       }
     }
     marks.sort((a, b) => { return a.from - b.from || a.to - b.to; });
-    backdrop.textContent = "";
+    var frag = document.createDocumentFragment ? document.createDocumentFragment() : null;
+    var out = frag || backdrop;
+    if (!frag) backdrop.textContent = "";
     var cursor = 0;
     for (var k = 0; k < marks.length; k++) {
       var m = marks[k];
       if (m.from < cursor || m.to <= m.from || m.from > text.length) continue;
-      if (m.from > cursor) backdrop.appendChild(document.createTextNode(text.slice(cursor, m.from)));
+      if (m.from > cursor) out.appendChild(document.createTextNode(text.slice(cursor, m.from)));
       var span = document.createElement("span");
       span.className = m.cls;
       span.textContent = text.slice(m.from, Math.min(text.length, m.to));
-      backdrop.appendChild(span);
+      out.appendChild(span);
       cursor = Math.min(text.length, m.to);
     }
-    if (cursor < text.length) backdrop.appendChild(document.createTextNode(text.slice(cursor)));
+    if (cursor < text.length) out.appendChild(document.createTextNode(text.slice(cursor)));
+    if (frag) { backdrop.textContent = ""; backdrop.appendChild(frag); }
     backdrop.scrollTop = editor.scrollTop;
   }
 
   // ---- Context Strip & Metadata Drawer ----
+  function contextPlatformLabel() {
+    var target = currentTarget();
+    var pLabel = target.shortLabel || target.name;
+    var la = host.getLastAnalysis && host.getLastAnalysis();
+    if (target.multipart && target.multipart.enabled && la && la.platform) {
+      var pc = la.platform.totals.partCount;
+      pLabel += " · " + pc + (pc === 1 ? " post" : " posts");
+    }
+    return pLabel;
+  }
+
+  function updateContextStripCount() {
+    var b = $("contextPlatformBtn");
+    if (!b) { renderContextStrip(); return; }
+    var pLabel = contextPlatformLabel();
+    if (b.textContent !== pLabel) b.textContent = pLabel;
+  }
+
   function renderContextStrip() {
     var strip = $("contextStrip");
     if (!strip) return;
@@ -317,12 +343,7 @@ window.BluntedPlatformUI = (host) => {
     var target = currentTarget();
     var left = el("div", null, "context-strip-left");
 
-    var pLabel = target.shortLabel || target.name;
-    if (target.multipart && target.multipart.enabled && host.getLastAnalysis() && host.getLastAnalysis().platform) {
-      var pc = host.getLastAnalysis().platform.totals.partCount;
-      pLabel += " · " + pc + (pc === 1 ? " post" : " posts");
-    }
-    btn(left, "contextPlatformBtn", pLabel, "context-pill", openPlatformPicker).setAttribute("aria-haspopup", "dialog");
+    btn(left, "contextPlatformBtn", contextPlatformLabel(), "context-pill", openPlatformPicker).setAttribute("aria-haspopup", "dialog");
 
     // Details toggle for metadata-bearing platforms
     var hasMeta = target.metadataFields && target.metadataFields.length > 0;
@@ -420,36 +441,42 @@ window.BluntedPlatformUI = (host) => {
     (target.metadataFields || []).forEach((f) => {
       if (f.source === "title") return;
       var val = ps.metadata[f.key];
-      var row = add(grid, "label", null, "prow meta-field");
-      var titleSpan = add(row, "span", f.label);
+      var fieldId = "metaField-" + f.key;
+      var field = add(grid, "div", null, "meta-field");
+      var fHead = add(field, "div", null, "meta-field-head");
+      var lbl = add(fHead, "label", f.label);
+      lbl.setAttribute("for", fieldId);
+      var counter = f.maxLength > 0 ? (lbl.appendChild(document.createTextNode(" ")), add(lbl, "span", "", "muted meta-count")) : null;
       var input;
       if (f.type === "select") {
-        input = add(row, "select");
+        input = add(field, "select", null, null, fieldId);
         (f.options || []).forEach((opt) => {
           var o = add(input, "option", opt);
           o.value = opt;
           if ((val || f.defaultValue || "") === opt) o.selected = true;
         });
       } else if (f.type === "text") {
-        input = add(row, "textarea");
+        input = add(field, "textarea", null, null, fieldId);
         input.rows = 2;
         input.value = typeof val === "string" ? val : "";
       } else {
-        input = add(row, "input");
+        input = add(field, "input", null, null, fieldId);
         input.type = "text";
         input.value = f.type === "tags" ? (Array.isArray(val) ? val.join(", ") : "") : (typeof val === "string" ? val : "");
       }
-      input.id = "metaField-" + f.key;
-      var counter = f.maxLength > 0 ? (titleSpan.appendChild(document.createTextNode(" ")), add(titleSpan, "span", String(input.value).length + "/" + f.maxLength, "muted meta-count")) : null;
+      if (counter) counter.textContent = String(input.value).length + "/" + f.maxLength;
       on(input, f.type === "select" ? "change" : "input", () => {
         ps.metadata[f.key] = f.type === "tags" ? input.value.split(",").map((t) => t.trim()).filter(Boolean) : input.value;
         if (counter) counter.textContent = String(input.value).length + "/" + f.maxLength;
         host.markArticleChanged(true);
       });
       if (f.key === "slug") {
-        btn(row, "metaAutoSlug", "From title", "context-pill", () => {
+        btn(fHead, "metaAutoSlug", "From title", "context-pill meta-inline-btn", () => {
           var slug = E.slugifyTitle ? E.slugifyTitle(s.title) : "";
-          ps.metadata.slug = slug; input.value = slug; host.markArticleChanged();
+          ps.metadata.slug = slug;
+          input.value = slug;
+          if (counter) counter.textContent = String(slug).length + "/" + f.maxLength;
+          host.markArticleChanged();
         });
       }
     });
@@ -561,6 +588,11 @@ window.BluntedPlatformUI = (host) => {
     host.openPanel("contextDialog");
   }
 
+  function formatPartText(part, threadNumbering) {
+    var isPrefixNum = part.numberingToken && (threadNumbering === "prefix-slash" || threadNumbering === "prefix-dot");
+    return isPrefixNum ? part.numberingToken + part.projectedText : part.projectedText + (part.numberingToken || "");
+  }
+
   // ---- Read Mode Platform Cards ----
   function renderPlatformReading(targetEl, appendInlineFn) {
     var target = currentTarget();
@@ -588,19 +620,20 @@ window.BluntedPlatformUI = (host) => {
     var initials = dispName.slice(0, 2).toUpperCase();
 
     if (target.id === "x:post" || target.id === "x:thread") {
+      var numMode = ps.formatOptions && ps.formatOptions.threadNumbering;
       var bar = el("div", null, "platform-read-bar");
       add(bar, "span", target.name + " · " + ir.parts.length + (ir.parts.length === 1 ? " post" : " posts"), "muted");
       if (ir.parts.length > 1) {
         btn(bar, "copyFullThreadBtn", "Copy full thread", "context-pill", () => {
-          var full = ir.parts.map((p) => {
-            return (p.numberingToken ? p.projectedText + p.numberingToken : p.projectedText);
-          }).join("\n\n---\n\n");
+          var full = ir.parts.map((p) => formatPartText(p, numMode)).join("\n\n---\n\n");
           host.copyText(full);
         });
       }
       targetEl.appendChild(bar);
 
       var rail = el("div", null, "x-thread-rail");
+      var railFrag = document.createDocumentFragment ? document.createDocumentFragment() : null;
+      var railOut = railFrag || rail;
       ir.parts.forEach((part) => {
         var card = el("section", null, "platform-card x-post-card");
         card.dataset.from = String(part.contentFrom);
@@ -613,8 +646,8 @@ window.BluntedPlatformUI = (host) => {
         head.appendChild(who);
         card.appendChild(head);
 
-        var isPrefixNum = part.numberingToken && (ps.formatOptions.threadNumbering === "prefix-slash" || ps.formatOptions.threadNumbering === "prefix-dot");
-        var bodyText = isPrefixNum ? part.numberingToken + part.projectedText : part.projectedText + (part.numberingToken || "");
+        var isPrefixNum = part.numberingToken && (numMode === "prefix-slash" || numMode === "prefix-dot");
+        var bodyText = formatPartText(part, numMode);
         var bodyP = el("p", null, "x-card-body");
         if (part.fold && part.fold.triggered && !foldExpanded) {
           var foldText = typeof part.fold.previewText === "string"
@@ -652,8 +685,9 @@ window.BluntedPlatformUI = (host) => {
         });
         foot.appendChild(actions);
         card.appendChild(foot);
-        rail.appendChild(card);
+        railOut.appendChild(card);
       });
+      if (railFrag) rail.appendChild(railFrag);
       targetEl.appendChild(rail);
       return true;
     }
@@ -694,6 +728,8 @@ window.BluntedPlatformUI = (host) => {
     if (!r || !r.platform || !r.platform.target.multipart || !r.platform.target.multipart.enabled) return false;
     box.textContent = "";
     box.setAttribute("aria-busy", "false");
+    var frag = document.createDocumentFragment ? document.createDocumentFragment() : null;
+    var out = frag || box;
     r.platform.parts.forEach((part) => {
       var snippet = (part.projectedText || "(empty)").replace(/\s+/g, " ").slice(0, 42);
       var suffix = part.counts.max ? " (" + part.counts.weighted + "/" + part.counts.max + (part.counts.overBy > 0 ? " · Over" : "") + ")" : "";
@@ -703,8 +739,9 @@ window.BluntedPlatformUI = (host) => {
         host.closePanel("workspaceDialog");
         host.jumpToOffset(part.contentFrom, part.contentTo);
       });
-      box.appendChild(b);
+      out.appendChild(b);
     });
+    if (frag) box.appendChild(frag);
     return true;
   }
 
@@ -714,6 +751,7 @@ window.BluntedPlatformUI = (host) => {
     getScanOptions: getScanOptions,
     ensurePlatformState: ensurePlatformState,
     renderContextStrip: renderContextStrip,
+    updateContextStripCount: updateContextStripCount,
     renderMetaDrawer: renderMetaDrawer,
     updateStatusBar: updateStatusBar,
     scheduleOverlay: scheduleOverlay,

@@ -22,8 +22,26 @@
   var statusWords = $("statusWords"), statusGrade = $("statusGrade"), statusSent = $("statusSent"),
       statusTime = $("statusTime"), statusSave = $("statusSave");
   var copyNote = $("copyNote"), srStatus = $("srStatus");
-  var storageNotice = null;
-  function showStorageNotice(message, kind) { storageNotice = {message:message, kind:kind}; copyNote.textContent = message; }
+  var storageNotice = null, noticeTimer = null;
+  function showNotice(message) {
+    clearTimeout(noticeTimer);
+    noticeTimer = null;
+    copyNote.textContent = message;
+    if (message && (!storageNotice || storageNotice.message !== message)) {
+      noticeTimer = setTimeout(() => {
+        noticeTimer = null;
+        if (copyNote.textContent === message && (!storageNotice || storageNotice.message !== message)) {
+          copyNote.textContent = "";
+        }
+      }, 4000);
+    }
+  }
+  function showStorageNotice(message, kind) {
+    clearTimeout(noticeTimer);
+    noticeTimer = null;
+    storageNotice = {message:message, kind:kind};
+    copyNote.textContent = message;
+  }
   function clearStorageNotice(kind) {
     if (storageNotice && storageNotice.kind === kind) {
       if (copyNote.textContent === storageNotice.message) copyNote.textContent = "";
@@ -519,24 +537,43 @@
 
   // ---------- rendering ----------
 
+  function ensureDismissalKeys(r) {
+    if (!r || r._dismissalIdentified || !Engine.dismissalKey) return;
+    r._dismissalIdentified = true;
+    var text = editor.value;
+    var dismissalCache = Engine.createDismissalCache ? Engine.createDismissalCache(text) : null;
+    function identify(list, prefix) {
+      var counts = Object.create(null);
+      for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        var base = prefix + Engine.dismissalKey(it, text, dismissalCache);
+        var ordinal = counts[base] || 0;
+        counts[base] = ordinal + 1;
+        it._legacyDismissalKey = base;
+        it._dismissalKey = base + "|" + ordinal;
+      }
+    }
+    identify(r.issues, "clarity:");
+    identify((r.structure && r.structure.issues) || [], "structure:");
+  }
+
   function renderAnalysis(r) {
     if (r.textRevision !== currentRev || analysisFailureRev === currentRev) return;
     $("allNotes").disabled = false;
     lastAnalysis = r;
-    if (Engine.dismissalKey) {
-      var keys=[], dismissalCache = Engine.createDismissalCache ? Engine.createDismissalCache(editor.value) : null;
-      function identify(list,prefix){var counts={};list.forEach((i) =>{var base=prefix+Engine.dismissalKey(i,editor.value,dismissalCache),ordinal=counts[base]||0;counts[base]=ordinal+1;i._legacyDismissalKey=base;i._dismissalKey=base+"|"+ordinal;keys.push(base,i._dismissalKey);});}
-      identify(r.issues,"clarity:");identify((r.structure && r.structure.issues)||[],"structure:");
-      if(Engine.edEnsure && !editorialProblem(state)){
-        var editorial=Engine.edEnsure(state),allIssues=r.issues.concat((r.structure&&r.structure.issues)||[]);
-        var legacy=state.dismissedNotes||[],remainingLegacy=[];
-        legacy.forEach((key) =>{var matches=allIssues.filter((i) =>{return i.to>i.from&&(i._legacyDismissalKey===key||i._dismissalKey===key);});
-          if(!matches.length){remainingLegacy.push(key);return;}
-          var a=Engine.edAnchor(state.body,sourceOffset(matches[0].from),sourceOffset(matches[0].to));
-          if(matches.length!==1 || /\|[0-9]+$/.test(key)){a.detached=true;a.before="\u0000Unresolved legacy occurrence";a.after="";}
-          editorial.keeps.push(newRecord({ruleId:matches[0].ruleId,anchor:a,legacyKey:key}));dirty=true;
-        });state.dismissedNotes=remainingLegacy;
-      }
+    if (Engine.dismissalKey && state.dismissedNotes && state.dismissedNotes.length > 0 && Engine.edEnsure && !editorialProblem(state)) {
+      ensureDismissalKeys(r);
+      var editorial = Engine.edEnsure(state), allIssues = r.issues.concat((r.structure && r.structure.issues) || []);
+      var legacy = state.dismissedNotes, remainingLegacy = [];
+      legacy.forEach((key) => {
+        var matches = allIssues.filter((i) => { return i.to > i.from && (i._legacyDismissalKey === key || i._dismissalKey === key); });
+        if (!matches.length) { remainingLegacy.push(key); return; }
+        var a = Engine.edAnchor(state.body, sourceOffset(matches[0].from), sourceOffset(matches[0].to));
+        if (matches.length !== 1 || /\|[0-9]+$/.test(key)) { a.detached = true; a.before = "\u0000Unresolved legacy occurrence"; a.after = ""; }
+        editorial.keeps.push(newRecord({ ruleId: matches[0].ruleId, anchor: a, legacyKey: key }));
+        dirty = true;
+      });
+      state.dismissedNotes = remainingLegacy;
     }
     var pOpt = $("reviewerPlatformOpt");
     if (pOpt) {
@@ -554,7 +591,7 @@
     renderIssues(r);
     renderBackdrop(editor.value, r);
     if (platformUI) {
-      platformUI.renderContextStrip();
+      platformUI.updateContextStripCount(r);
       platformUI.updateStatusBar(r);
       platformUI.scheduleOverlay(r);
     }
@@ -564,18 +601,24 @@
   }
 
   function renderBackdrop(text, r) {
-    backdrop.textContent = "";
+    if (prefs.review !== "review" && document.body.dataset.platformOverlay !== "true") {
+      if (backdrop.textContent) backdrop.textContent = "";
+      return;
+    }
     if (!activeNote || prefs.review !== "review" || previewOpen) {
       backdrop.textContent = text;
       return;
     }
     var from = activeNote.from, to = activeNote.to;
-    backdrop.appendChild(document.createTextNode(text.slice(0, from)));
+    var frag = document.createDocumentFragment();
+    frag.appendChild(document.createTextNode(text.slice(0, from)));
     var mark = document.createElement("span");
     mark.className = "active-mark";
     mark.textContent = text.slice(from, to);
-    backdrop.appendChild(mark);
-    backdrop.appendChild(document.createTextNode(text.slice(to) + "\u200b"));
+    frag.appendChild(mark);
+    frag.appendChild(document.createTextNode(text.slice(to) + "\u200b"));
+    backdrop.textContent = "";
+    backdrop.appendChild(frag);
     syncScroll();
   }
 
@@ -594,12 +637,14 @@
   function updateWordCountDisplay() {
     var total = lastTotalWords;
     var start = editor.selectionStart || 0, end = editor.selectionEnd || 0;
+    var next;
     if (!previewOpen && end > start) {
       var selected = countProseWords((editor.value || "").slice(start, end));
-      statusWords.textContent = selected + " of " + total + (total === 1 ? " word" : " words");
+      next = selected + " of " + total + (total === 1 ? " word" : " words");
     } else {
-      statusWords.textContent = total + (total === 1 ? " word" : " words");
+      next = total + (total === 1 ? " word" : " words");
     }
+    if (statusWords.textContent !== next) statusWords.textContent = next;
   }
 
   function renderScore(r) {
@@ -777,24 +822,24 @@
   function renderIssues(r) {
     var focused = document.activeElement;
     var hadReviewFocus = focused && (focused.id === "applyNote" || focused.id === "dismissNote" || focused.id === "ignoreRuleNote" || focused.id === "issues");
-    var ignoredRules = state.ignoredRuleIds || [];
+    var ignoredRules = new Set(state.ignoredRuleIds || []);
     var candidates = reviewer === "platform"
       ? ((r.platform && r.platform.issues) || []).filter((i) => {
-          return !ignoredRules.includes(i.ruleId);
+          return !ignoredRules.has(i.ruleId);
         })
       : reviewer === "structure"
       ? ((r.structure && r.structure.issues) || []).filter((i) => {
-          return !ignoredRules.includes(i.ruleId);
+          return !ignoredRules.has(i.ruleId);
         }).concat(r.issues.filter((i) => {
-          return ["paragraph", "length"].includes(i.category) && !ignoredRules.includes(i.ruleId);
+          return (i.category === "paragraph" || i.category === "length") && !ignoredRules.has(i.ruleId);
         }))
       : r.issues.filter((i) => {
-          return !ignoredRules.includes(i.ruleId) && !["paragraph", "length"].includes(i.category);
+          return !ignoredRules.has(i.ruleId) && i.category !== "paragraph" && i.category !== "length";
         });
     var english = !(r.metrics.language && r.metrics.language.englishLikely === false);
     var rules = r.config.rules || {};
     function enabled(rule) {
-      return rules[rule] !== false && rules[rule] !== "off" && !ignoredRules.includes(rule);
+      return rules[rule] !== false && rules[rule] !== "off" && !ignoredRules.has(rule);
     }
     var coverage = [];
     if (reviewer === "platform") {
@@ -804,10 +849,10 @@
         if (r.platform.target.metadataFields && r.platform.target.metadataFields.length) coverage.push("metadata & SEO fields");
       }
     } else if (reviewer === "structure") {
-      if (!ignoredRules.includes("heading-gap")) coverage.push("heading hierarchy");
-      if (!ignoredRules.includes("long-paragraph") && !ignoredRules.includes("paragraph-long")) coverage.push("paragraph observations");
+      if (!ignoredRules.has("heading-gap")) coverage.push("heading hierarchy");
+      if (!ignoredRules.has("long-paragraph") && !ignoredRules.has("paragraph-long")) coverage.push("paragraph observations");
       coverage.push("section lengths");
-      if (!ignoredRules.includes("message-paragraphs")) coverage.push("document length observations");
+      if (!ignoredRules.has("message-paragraphs")) coverage.push("document length observations");
       coverage.push("optional author questions (separate)");
     } else if (english) {
       [
@@ -823,7 +868,7 @@
       ].forEach((pair) => {
         if (enabled(pair[0])) coverage.push(pair[1]);
       });
-      if (!ignoredRules.includes("sentence-long-yellow") || !ignoredRules.includes("sentence-long-red")) {
+      if (!ignoredRules.has("sentence-long-yellow") || !ignoredRules.has("sentence-long-red")) {
         coverage.push("sentence observations");
       }
     }
@@ -836,20 +881,30 @@
 
     var blocked = !!editorialProblem(state);
     var keeps = blocked ? [] : ((state.editorial || {}).keeps || []);
-    var hasEdEnsure = !!Engine.edEnsure;
-    function isKept(i) {
-      if (!keeps.length) return false;
-      var sFrom = sourceOffset(i.from), sTo = sourceOffset(i.to);
+    var keepIndex = null;
+    if (keeps.length) {
+      keepIndex = new Map();
       for (var ki = 0; ki < keeps.length; ki++) {
         var k = keeps[ki], a = k.anchor;
-        if (k.ruleId === i.ruleId && !a.detached && a.from === sFrom && a.to === sTo && displayText(a.exactText) === i.exactText) {
-          return true;
-        }
+        if (a.detached) continue;
+        var kKey = k.ruleId + ":" + a.from + ":" + a.to;
+        var kText = displayText(a.exactText);
+        var prev = keepIndex.get(kKey);
+        if (prev === undefined) keepIndex.set(kKey, kText);
+        else if (Array.isArray(prev)) prev.push(kText);
+        else keepIndex.set(kKey, [prev, kText]);
       }
-      return false;
+    }
+    var hasEdEnsure = !!Engine.edEnsure;
+    function isKept(i) {
+      if (!keepIndex) return false;
+      var entry = keepIndex.get(i.ruleId + ":" + sourceOffset(i.from) + ":" + sourceOffset(i.to));
+      if (entry === undefined) return false;
+      return Array.isArray(entry) ? entry.indexOf(i.exactText) !== -1 : entry === i.exactText;
     }
     var dismissed = hasEdEnsure ? [] : (state.dismissedNotes || []);
     var dismissedSet = dismissed.length ? new Set(dismissed) : null;
+    if (dismissedSet) ensureDismissalKeys(r);
     var remaining = [], prompts = [], dismissedList = [];
     for (var ci = 0; ci < candidates.length; ci++) {
       var cand = candidates[ci];
@@ -871,11 +926,20 @@
     r._uiFull = r._uiList;
     var list = r._uiList;
     var position = activeNote ? activeNote.from : editor.selectionStart || 0;
-    var same = activeNote && list
-      .map((i, n) => { return { i: i, n: n }; })
-      .filter((v) => { return v.i.ruleId === activeNote.ruleId && v.i.exactText === activeNote.exactText; })
-      .sort((a, b) => { return Math.abs(a.i.from - position) - Math.abs(b.i.from - position); })[0];
-    selectedIssue = same ? same.n : list.findIndex((i) => { return i.to >= position; });
+    var sameIdx = -1, bestDist = Infinity;
+    if (activeNote) {
+      for (var li = 0; li < list.length; li++) {
+        var it = list[li];
+        if (it.ruleId === activeNote.ruleId && it.exactText === activeNote.exactText) {
+          var dist = Math.abs(it.from - position);
+          if (dist < bestDist) {
+            bestDist = dist;
+            sameIdx = li;
+          }
+        }
+      }
+    }
+    selectedIssue = sameIdx >= 0 ? sameIdx : list.findIndex((i) => { return i.to >= position; });
     if (selectedIssue < 0 && list.length) selectedIssue = 0;
     activeNote = list[selectedIssue] || null;
     issueCount.textContent = "(" + remaining.length + ")";
@@ -1009,6 +1073,9 @@
             }));
           }
         }
+        if (issue.to === issue.from || !Engine.edEnsure || (state.dismissedNotes && state.dismissedNotes.length > 0)) {
+          ensureDismissalKeys(r);
+        }
         var key = noteKey(issue);
         var legacy = issue._legacyDismissalKey;
         var hadLegacy = (state.dismissedNotes || []).includes(legacy);
@@ -1043,7 +1110,7 @@
           runAnalysis();
           issuesEl.focus();
           var label = ruleLabel(issue.ruleId);
-          copyNote.textContent = "Ignored rule “" + label + "” for this article. Restore it in Options or Settings → Review.";
+          showNotice("Ignored rule “" + label + "” for this article. Restore it in Options or Settings → Review.");
           srStatus.textContent = "Ignored rule " + label + " for this article.";
         });
       }
@@ -1189,7 +1256,7 @@
     }
     // Native editing normally emits input synchronously; avoid processing twice.
     if (revision === currentRev) onTextInput();
-    copyNote.textContent = "Applied. Undo with " + (navigator.platform.indexOf("Mac") !== -1 ? "Cmd+Z" : "Ctrl+Z") + " if the meaning changed.";
+    showNotice("Applied. Undo with " + (navigator.platform.indexOf("Mac") !== -1 ? "Cmd+Z" : "Ctrl+Z") + " if the meaning changed.");
     return true;
   }
 
@@ -1310,6 +1377,7 @@
 
   // ---------- input / scroll sync ----------
   function syncScroll() {
+    if (prefs.review !== "review" && document.body.dataset.platformOverlay !== "true") return;
     try {
       backdrop.scrollTop = editor.scrollTop;
       backdrop.scrollLeft = editor.scrollLeft;
@@ -1406,7 +1474,7 @@
       scheduleBackdropText();
     }
     var canonical=canonicalInput(event);
-    if (Engine.edRemap && !editorialProblem(state)) Engine.edRemap(state, state.body, canonical);
+    if (state.editorial && Engine.edRemap && !editorialProblem(state)) Engine.edRemap(state, state.body, canonical);
     state.body = canonical;
     state.updatedAt = new Date().toISOString();
     dirty = true;
@@ -1439,6 +1507,7 @@
   // backdrop, so resolve the caret offset after click and mark the note
   // without moving the caret.
   on(editor, "click", () => {
+    if (prefs.review !== "review") return;
     setTimeout(() => {
       var list = lastAnalysis && lastAnalysis._uiList;
       if (!list || !list.length) return;
@@ -1778,12 +1847,12 @@
   on($("btnCopy"), "click", () => { copyText(exportText(false), "Article"); });
 
   function copyText(text, what) {
-    copyNote.textContent = "";
+    showNotice("");
     var manual = () => {
       try { editor.focus(); editor.select(); } catch (e) {}
       copyNote.textContent = "Copy needs permission — text selected. Press " + (navigator.platform.indexOf("Mac") !== -1 ? "Cmd+C" : "Ctrl+C") + " to copy.";
     };
-    D.copyText(text, tauri(), () => { copyNote.textContent = what + " copied."; }, manual);
+    D.copyText(text, tauri(), () => { showNotice(what + " copied."); }, manual);
   }
 
   function saveDownload(name, content, mime, doneMsg, cancelMsg) {
@@ -2563,7 +2632,7 @@
             });
             renderProfileControls(); updateCustomNote(); persist(true);
           }
-          copyNote.textContent = "Applied: " + sg.label;
+          showNotice("Applied: " + sg.label);
         });
         resBox.appendChild(row);
       });
@@ -2587,7 +2656,7 @@
         setReview("write");
         runAnalysis();
         setSaveState("Saved");
-        copyNote.textContent = "Created linked draft for " + ((platformUI && platformUI.currentTarget().name) || targetId) + ".";
+        showNotice("Created linked draft for " + ((platformUI && platformUI.currentTarget().name) || targetId) + ".");
       } finally {
         transitioning = false;
         setWorkspaceBusy(false);
@@ -2639,10 +2708,10 @@
         if (platformUI) platformUI.updateStatusBar(lastAnalysis);
       },
       copyText: (text) => {
-        var done = () => { copyNote.textContent = "Copied."; srStatus.textContent = "Copied to clipboard."; };
+        var done = () => { showNotice("Copied."); srStatus.textContent = "Copied to clipboard."; };
         return D.copyText(text, tauri(), done, (e) => { copyNote.textContent = e ? "Copy failed: " + String(e) : "Copy failed."; });
       },
-      announce: (msg) => { copyNote.textContent = msg; srStatus.textContent = msg; },
+      announce: (msg) => { showNotice(msg); srStatus.textContent = msg; },
       renderProseBlocks: renderProseBlocks,
     });
     ["keyup", "mouseup", "select"].forEach((ev) => {
@@ -2701,7 +2770,7 @@
       },
       openPanel: openPanel,
       closePanel: closePanel,
-      announce: (msg) => { copyNote.textContent = msg; srStatus.textContent = msg; },
+      announce: (msg) => { showNotice(msg); srStatus.textContent = msg; },
     });
   }
   async function exportWorkingCopy() {
@@ -2990,19 +3059,30 @@
     if (platformUI && platformUI.renderThreadOutline(box)) {
       sections.textContent = "";
       if (lastAnalysis && lastAnalysis.platform) {
+        var pFrag = document.createDocumentFragment();
         lastAnalysis.platform.parts.forEach((part) => {
-          add(sections, "p", "Post " + (part.index + 1) + " · " + part.counts.weighted + (part.counts.max ? "/" + part.counts.max : "") + " · " + part.wordCount + " words");
+          add(pFrag, "p", "Post " + (part.index + 1) + " · " + part.counts.weighted + (part.counts.max ? "/" + part.counts.max : "") + " · " + part.wordCount + " words");
         });
+        sections.appendChild(pFrag);
       }
       return;
     }
-    report.headings.forEach((h) => {
-      var b = D.btn(box, null, h.text, null, () => { closePanel("workspaceDialog"); if(previewOpen){scrollReadingTo(h.from);$("readingPreview").focus();}else{editor.focus();editor.setSelectionRange(h.from,h.to);scrollToOffset(h.from);}rememberWorkspace(); });
-      b.style.marginInlineStart = ((h.level - 1) * 12) + "px";
-    });
-    if (!report.headings.length) box.textContent = "Your headings will appear here.";
+    if (report.headings.length) {
+      var hFrag = document.createDocumentFragment();
+      report.headings.forEach((h) => {
+        var b = D.btn(hFrag, null, h.text, null, () => { closePanel("workspaceDialog"); if(previewOpen){scrollReadingTo(h.from);$("readingPreview").focus();}else{editor.focus();editor.setSelectionRange(h.from,h.to);scrollToOffset(h.from);}rememberWorkspace(); });
+        b.style.marginInlineStart = ((h.level - 1) * 12) + "px";
+      });
+      box.appendChild(hFrag);
+    } else {
+      box.textContent = "Your headings will appear here.";
+    }
     sections.textContent = "";
-    report.sections.forEach((s) => { add(sections, "p", s.title + " · " + s.words + " words"); });
+    if (report.sections.length) {
+      var sFrag = document.createDocumentFragment();
+      report.sections.forEach((s) => { add(sFrag, "p", s.title + " · " + s.words + " words"); });
+      sections.appendChild(sFrag);
+    }
   }
   // Preview renders known local markup only. Link inspection never requests a URL.
   function appendInline(parent, text) {
@@ -3026,6 +3106,7 @@
 
   function renderProseBlocks(target, scanOptions, skipTitle) {
     var blocks = Engine.articleBlocks ? Engine.articleBlocks(editor.value, scanOptions || {}) : [];
+    var frag = document.createDocumentFragment();
     if (
       !skipTitle &&
       prefs.exportHeadline !== false &&
@@ -3035,7 +3116,7 @@
       var title = document.createElement("h1");
       title.textContent = state.title;
       title.dataset.from = "0";
-      target.appendChild(title);
+      frag.appendChild(title);
     }
     var list = null, listType = null, expected = null;
     blocks.forEach((b) => {
@@ -3046,7 +3127,7 @@
           listType = b.type;
           expected = b.number;
           if (b.type === "ordered") list.setAttribute("start", String(b.number || 1));
-          target.appendChild(list);
+          frag.appendChild(list);
         }
         node = document.createElement("li");
         if (b.type === "ordered" && b.number !== expected) {
@@ -3067,11 +3148,12 @@
       node.dataset.to = String(b.to);
       if (b.type === "code") node.textContent = b.text;
       else appendInline(node, b.text);
-      target.appendChild(node);
+      frag.appendChild(node);
     });
     if (!blocks.length && editor.value) {
-      target.appendChild(document.createTextNode(editor.value));
+      frag.appendChild(document.createTextNode(editor.value));
     }
+    target.appendChild(frag);
   }
 
   function renderReading(target) {
@@ -3383,6 +3465,7 @@
     });
   }
   on($("allNotes"), "click", () => {
+    if (lastAnalysis && !lastAnalysis._uiList) renderIssues(lastAnalysis);
     findingsLimit = 50;
     issuesEl.hidden = true;
     $("findingsView").hidden = false;

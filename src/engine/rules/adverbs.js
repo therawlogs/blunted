@@ -20,7 +20,7 @@ export function findAdverbs(tokens, mode) {
   const intensAll = intensMode === true || intensMode === "normal" || intensMode === "strict";
   for (const t of tokens) {
     if (!t.eligible) continue;
-    const w = t.text.toLowerCase();
+    const w = t._lower || t.text.toLowerCase();
     if (intensAll && INTENSIFIER_SET.has(w)) {
       out.push({ from: t.from, to: t.to, kind: "intensifier", word: t.text });
       continue;

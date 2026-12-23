@@ -203,6 +203,27 @@ export function serializeFrontmatter(metadata = {}, fieldOrder = null) {
 const IMG_STICKY_RE = /!\[([^\]\n]*)\]\(([^)\n]+)\)/y;
 const LINK_STICKY_RE = /\[([^\]\n]*)\]\(([^)\n]+)\)/y;
 const HEADING_STICKY_RE = /(#{1,6}[ \t]+)/y;
+const IMG_G_RE = /!\[([^\]\n]*)\]\(([^)\n]+)\)/g;
+const LINK_G_RE = /(?<!!)\[([^\]\n]*)\]\(([^)\n]+)\)/g;
+const BARE_URL_G_RE = /\b(?:https?:\/\/|www\.)[^\s<>\]\)`"]+/g;
+const MENTION_G_RE = /(^|[^\p{L}\p{N}_])(@[a-zA-Z0-9_]{1,30})/gu;
+const HASHTAG_G_RE = /(^|[^\p{L}\p{N}_#&])(#[a-zA-Z_][\p{L}\p{N}_]{0,60})/gu;
+const CASHTAG_G_RE = /(^|[^\p{L}\p{N}_$])(\$[A-Z]{1,6}(?![\p{L}\p{N}_]))/gu;
+const TRAIL_URL_RE = /[.,;:!?)\]"'’”]+$/;
+const CAP_URL_RE = /^(\S+)(?:\s+["']([^"']*)["'])?$/;
+const ALPHA_NUM_RE = /[\p{L}\p{N}]/u;
+
+function isSeparatorLine(raw, sep) {
+  let s = 0;
+  const maxLead = Math.min(3, raw.length);
+  while (s < maxLead && /\s/.test(raw[s])) s++;
+  if (!raw.startsWith(sep, s)) return false;
+  for (let i = s + sep.length; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    if (c !== 32 && c !== 9) return false;
+  }
+  return true;
+}
 
 export function splitParts(text, separator = "---", excludedRanges = []) {
   const src = String(text ?? "");
@@ -213,27 +234,32 @@ export function splitParts(text, separator = "---", excludedRanges = []) {
     return { contentFrom: cf, contentTo: ct, rawMarkdown: src.slice(cf, ct) };
   };
   if (!separator) return [{ index: 0, from: 0, to: src.length, ...trimSpan(0, src.length), separatorRange: null, prevLineNoBlank: false }];
-  const sepRe = new RegExp(`^\\s{0,3}${separator.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*$`);
   const nonBreak = (excludedRanges || []).filter((r) => r.kind === "frontmatter" || r.kind === "fenced-code");
+  let nbIdx = 0;
+  const nbLen = nonBreak.length;
   const breaks = [];
   let pos = 0, prevNonEmpty = false;
-  for (const chunk of src.split(/(?<=\n)/)) {
-    const raw = chunk.replace(/\r?\n$/, "");
-    const contentTo = pos + raw.length;
-    const inIgnored = isExcluded(nonBreak, pos, Math.max(pos + 1, contentTo));
-    if (!inIgnored && sepRe.test(raw)) {
-      breaks.push({ from: pos, to: pos + chunk.length, contentTo, prevLineNoBlank: prevNonEmpty });
+  const len = src.length;
+  while (pos < len) {
+    const nl = src.indexOf("\n", pos);
+    const end = nl === -1 ? len : nl + 1;
+    const rawEnd = nl === -1 ? len : (nl > pos && src.charCodeAt(nl - 1) === 13 ? nl - 1 : nl);
+    const raw = src.slice(pos, rawEnd);
+    while (nbIdx < nbLen && nonBreak[nbIdx].to <= pos) nbIdx++;
+    const inIgnored = nbIdx < nbLen && nonBreak[nbIdx].from < Math.max(pos + 1, rawEnd);
+    if (!inIgnored && raw.indexOf(separator) !== -1 && isSeparatorLine(raw, separator)) {
+      breaks.push({ from: pos, to: end, contentTo: rawEnd, prevLineNoBlank: prevNonEmpty });
       prevNonEmpty = false;
     } else {
       prevNonEmpty = !inIgnored && raw.trim().length > 0;
     }
-    pos += chunk.length;
+    pos = end;
   }
   const parts = [];
   let cursor = 0;
   for (let i = 0; i <= breaks.length; i++) {
     const b = breaks[i] || null;
-    const end = b ? b.from : src.length;
+    const end = b ? b.from : len;
     parts.push({
       index: i, from: cursor, to: end, ...trimSpan(cursor, end),
       separatorRange: b ? { from: b.from, to: b.to, contentTo: b.contentTo } : null,
@@ -248,44 +274,52 @@ export function extractMediaAndEntities(text, excludedRanges = [], baseOffset = 
   const src = String(text ?? "");
   const media = [], links = [], hashtags = [], mentions = [], cashtags = [];
   const blockEx = (excludedRanges || []).filter((r) => r.kind === "frontmatter" || r.kind === "fenced-code" || r.kind === "inline-code");
-  const blocked = (from, to) => isExcluded(blockEx, baseOffset + from, baseOffset + to);
+  const blocked = (from, to) => blockEx.length > 0 && isExcluded(blockEx, baseOffset + from, baseOffset + to);
   let m;
 
-  const imgRe = /!\[([^\]\n]*)\]\(([^)\n]+)\)/g;
-  while ((m = imgRe.exec(src)) !== null) {
-    if (blocked(m.index, m.index + m[0].length)) continue;
-    const alt = m[1], capMatch = m[2].trim().match(/^(\S+)(?:\s+["']([^"']*)["'])?$/);
-    media.push({
-      from: baseOffset + m.index, to: baseOffset + m.index + m[0].length,
-      altFrom: baseOffset + m.index + 2, altTo: baseOffset + m.index + 2 + alt.length,
-      alt, src: capMatch ? capMatch[1] : m[2].trim(), caption: capMatch && capMatch[2] ? capMatch[2] : "",
-    });
-  }
-  const linkRe = /(?<!!)\[([^\]\n]*)\]\(([^)\n]+)\)/g;
-  while ((m = linkRe.exec(src)) !== null) {
-    if (!blocked(m.index, m.index + m[0].length)) {
-      links.push({ from: baseOffset + m.index, to: baseOffset + m.index + m[0].length, label: m[1], url: m[2].trim(), isBare: false });
+  if (src.indexOf("![") !== -1) {
+    IMG_G_RE.lastIndex = 0;
+    while ((m = IMG_G_RE.exec(src)) !== null) {
+      if (blocked(m.index, m.index + m[0].length)) continue;
+      const alt = m[1], capMatch = m[2].trim().match(CAP_URL_RE);
+      media.push({
+        from: baseOffset + m.index, to: baseOffset + m.index + m[0].length,
+        altFrom: baseOffset + m.index + 2, altTo: baseOffset + m.index + 2 + alt.length,
+        alt, src: capMatch ? capMatch[1] : m[2].trim(), caption: capMatch && capMatch[2] ? capMatch[2] : "",
+      });
     }
   }
-  const bareRe = /\b(?:https?:\/\/|www\.)[^\s<>\]\)`"]+/g;
-  while ((m = bareRe.exec(src)) !== null) {
-    const start = baseOffset + m.index, raw = m[0].replace(/[.,;:!?)\]"'’”]+$/, ""), end = start + raw.length;
-    if (!blocked(m.index, m.index + raw.length) && !links.some((l) => start >= l.from && end <= l.to) && !media.some((im) => start >= im.from && end <= im.to)) {
-      links.push({ from: start, to: end, label: raw, url: raw, isBare: true });
+  if (src.indexOf("](") !== -1) {
+    LINK_G_RE.lastIndex = 0;
+    while ((m = LINK_G_RE.exec(src)) !== null) {
+      if (!blocked(m.index, m.index + m[0].length)) {
+        links.push({ from: baseOffset + m.index, to: baseOffset + m.index + m[0].length, label: m[1], url: m[2].trim(), isBare: false });
+      }
     }
   }
-  links.sort((a, b) => a.from - b.from);
+  if (src.indexOf("://") !== -1 || src.indexOf("www.") !== -1) {
+    BARE_URL_G_RE.lastIndex = 0;
+    while ((m = BARE_URL_G_RE.exec(src)) !== null) {
+      const start = baseOffset + m.index, raw = m[0].replace(TRAIL_URL_RE, ""), end = start + raw.length;
+      if (!blocked(m.index, m.index + raw.length) && !isExcluded(links, start, end) && !isExcluded(media, start, end)) {
+        links.push({ from: start, to: end, label: raw, url: raw, isBare: true });
+      }
+    }
+  }
+  if (links.length > 1) links.sort((a, b) => a.from - b.from);
 
-  const skipSpan = (af, at) => isExcluded(blockEx, af, at) || media.some((im) => af < im.to && at > im.from) || links.some((l) => af < l.to && at > l.from);
-  const scanEnt = (re, out, key) => {
+  const skipSpan = (af, at) => (blockEx.length > 0 && isExcluded(blockEx, af, at)) || isExcluded(media, af, at) || isExcluded(links, af, at);
+  const scanEnt = (re, ch, out, key) => {
+    if (src.indexOf(ch) === -1) return;
+    re.lastIndex = 0;
     while ((m = re.exec(src)) !== null) {
       const from = baseOffset + m.index + m[1].length, to = from + m[2].length;
       if (!skipSpan(from, to)) out.push({ from, to, [key]: m[2] });
     }
   };
-  scanEnt(/(^|[^\p{L}\p{N}_])(@[a-zA-Z0-9_]{1,30})/gu, mentions, "handle");
-  scanEnt(/(^|[^\p{L}\p{N}_#&])(#[a-zA-Z_][\p{L}\p{N}_]{0,60})/gu, hashtags, "tag");
-  scanEnt(/(^|[^\p{L}\p{N}_$])(\$[A-Z]{1,6}(?![\p{L}\p{N}_]))/gu, cashtags, "symbol");
+  scanEnt(MENTION_G_RE, "@", mentions, "handle");
+  scanEnt(HASHTAG_G_RE, "#", hashtags, "tag");
+  scanEnt(CASHTAG_G_RE, "$", cashtags, "symbol");
   return { media, links, hashtags, mentions, cashtags };
 }
 
@@ -296,53 +330,70 @@ export function projectForPlatform(partText, target) {
   if (!isPlain && !excludeMedia) return { text: src, offsetMap: null, rawMarkdownTokens: [] };
 
   const rawMarkdownTokens = [], offsetMap = [];
-  let out = "", i = 0;
-  while (i < src.length) {
-    if (src[i] === "!" && src[i + 1] === "[") {
+  let out = "", i = 0, runStart = 0;
+  const flush = (end) => {
+    if (end <= runStart) return;
+    out += src.slice(runStart, end);
+    for (let k = runStart; k < end; k++) offsetMap.push(k);
+  };
+  const len = src.length;
+  while (i < len) {
+    const ch = src.charCodeAt(i);
+    if (excludeMedia && ch === 33 && i + 1 < len && src.charCodeAt(i + 1) === 91) {
       IMG_STICKY_RE.lastIndex = i;
       const m = IMG_STICKY_RE.exec(src);
-      if (m && excludeMedia) {
+      if (m) {
+        flush(i);
         i += m[0].length;
-        if (src[i] === "\n" && (!out.length || out.endsWith("\n"))) i++;
+        if (src.charCodeAt(i) === 10 && (!out.length || out.endsWith("\n"))) i++;
+        runStart = i;
         continue;
       }
     }
     if (isPlain) {
-      if (src[i] === "[") {
+      if (ch === 91) {
         LINK_STICKY_RE.lastIndex = i;
         const lm = LINK_STICKY_RE.exec(src);
         if (lm) {
+          flush(i);
           rawMarkdownTokens.push({ from: i, to: i + lm[0].length, kind: "link" });
           const label = lm[1].trim(), url = lm[2].trim();
           const repl = !label || label === url ? url : `${label} (${url})`;
           for (let k = 0; k < repl.length; k++) offsetMap.push(i);
-          out += repl; i += lm[0].length; continue;
+          out += repl; i += lm[0].length; runStart = i; continue;
         }
       }
-      if (i === 0 || src[i - 1] === "\n") {
+      if (ch === 35 && (i === 0 || src.charCodeAt(i - 1) === 10)) {
         HEADING_STICKY_RE.lastIndex = i;
         const hm = HEADING_STICKY_RE.exec(src);
-        if (hm) { rawMarkdownTokens.push({ from: i, to: i + hm[1].length, kind: "heading" }); i += hm[1].length; continue; }
+        if (hm) { flush(i); rawMarkdownTokens.push({ from: i, to: i + hm[1].length, kind: "heading" }); i += hm[1].length; runStart = i; continue; }
       }
-      if ((src[i] === "*" && src[i + 1] === "*") || (src[i] === "_" && src[i + 1] === "_") || (src[i] === "~" && src[i + 1] === "~")) {
+      if ((ch === 42 || ch === 95 || ch === 126) && i + 1 < len && src.charCodeAt(i + 1) === ch) {
         const close = src.indexOf(src.slice(i, i + 2), i + 2);
-        if (close > i + 2 && !src.slice(i + 2, close).includes("\n")) {
+        const nlPos = close > i + 2 ? src.indexOf("\n", i + 2) : -1;
+        if (close > i + 2 && (nlPos === -1 || nlPos > close)) {
+          flush(i);
           rawMarkdownTokens.push({ from: i, to: close + 2, kind: "emphasis" });
-          for (let k = i + 2; k < close; k++) { offsetMap.push(k); out += src[k]; }
-          i = close + 2; continue;
+          out += src.slice(i + 2, close);
+          for (let k = i + 2; k < close; k++) offsetMap.push(k);
+          i = close + 2; runStart = i; continue;
         }
       }
-      if ((src[i] === "*" || src[i] === "_") && src[i + 1] && !/\s/.test(src[i + 1]) && !/[\p{L}\p{N}]/u.test(src[i - 1] || "")) {
+      if ((ch === 42 || ch === 95) && i + 1 < len && !/\s/.test(src[i + 1]) && !ALPHA_NUM_RE.test(src[i - 1] || "")) {
         const close = src.indexOf(src[i], i + 1);
-        if (close > i + 1 && !src.slice(i + 1, close).includes("\n") && !/\s/.test(src[close - 1])) {
+        const nlPos = close > i + 1 ? src.indexOf("\n", i + 1) : -1;
+        if (close > i + 1 && (nlPos === -1 || nlPos > close) && !/\s/.test(src[close - 1])) {
+          flush(i);
           rawMarkdownTokens.push({ from: i, to: close + 1, kind: "emphasis" });
-          for (let k = i + 1; k < close; k++) { offsetMap.push(k); out += src[k]; }
-          i = close + 1; continue;
+          out += src.slice(i + 1, close);
+          for (let k = i + 1; k < close; k++) offsetMap.push(k);
+          i = close + 1; runStart = i; continue;
         }
       }
     }
-    offsetMap.push(i); out += src[i]; i++;
+    i++;
   }
+  flush(len);
   return { text: out.trimEnd(), offsetMap, rawMarkdownTokens };
 }
 

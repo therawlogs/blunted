@@ -11,28 +11,66 @@ const ABBREVS = new Set([
   "e.g", "i.e", "eg", "ie",
 ]);
 
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s]+/g;
+const NUM_RE = /\b\d+\.\d+\b/g;
+const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const DOM_RE = /\b[\w-]+\.(?:com|org|net|edu|gov|io|app|ai|in|uk|de|fr)\b/gi;
+const WORD_END_RE = /([A-Za-z][A-Za-z.]*)$/;
+const WORD_END_TRAIL_RE = /([A-Za-z][A-Za-z.]*)\s*["'”’)\]]*\s*$/;
+const CAP_START_RE = /^\s*["'”’)\]]*\s*([A-Z(])/;
+const FIRST_ALPHA_RE = /^\s*["'“‘(\[]*\s*([A-Za-z])/;
+const US_ABBREV_RE = /^[A-Za-z]\.[A-Za-z]$/;
+const ALNUM_RE = /[\p{L}\p{N}]/u;
+const CLOSE_PUNCT_RE = /["'”’)\]]/;
+const TRAILING_WS_RE = /\s+$/;
+
 function protectSpans(text) {
-  // returns array of [from,to) spans that must not split: decimals, urls, domains, emails
+  // returns sorted array of [from,to) spans that must not split: decimals, urls, domains, emails
   const spans = [];
   const push = (from, to) => spans.push([from, to]);
   let m;
-  const urlRe = /\b(?:https?:\/\/|www\.)[^\s]+/g;
-  while ((m = urlRe.exec(text)) !== null) push(m.index, m.index + m[0].length);
-  const numRe = /\b\d+\.\d+\b/g;
-  while ((m = numRe.exec(text)) !== null) push(m.index, m.index + m[0].length);
-  const emailRe = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
-  while ((m = emailRe.exec(text)) !== null) push(m.index, m.index + m[0].length);
-  // domain names like example.com inside prose
-  const domRe = /\b[\w-]+\.(?:com|org|net|edu|gov|io|app|ai|in|uk|de|fr)\b/gi;
-  while ((m = domRe.exec(text)) !== null) {
-    // avoid double-adding inside url spans
-    if (!spans.some(([a, b]) => m.index >= a && m.index < b)) push(m.index, m.index + m[0].length);
+  if (text.indexOf("://") !== -1 || text.indexOf("www.") !== -1) {
+    URL_RE.lastIndex = 0;
+    while ((m = URL_RE.exec(text)) !== null) push(m.index, m.index + m[0].length);
+  }
+  const hasDot = text.indexOf(".") !== -1;
+  if (hasDot) {
+    NUM_RE.lastIndex = 0;
+    while ((m = NUM_RE.exec(text)) !== null) push(m.index, m.index + m[0].length);
+  }
+  if (text.indexOf("@") !== -1) {
+    EMAIL_RE.lastIndex = 0;
+    while ((m = EMAIL_RE.exec(text)) !== null) push(m.index, m.index + m[0].length);
+  }
+  if (spans.length > 1) spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (hasDot) {
+    const baseLen = spans.length;
+    DOM_RE.lastIndex = 0;
+    let added = false;
+    while ((m = DOM_RE.exec(text)) !== null) {
+      if (!inSpans(spans, m.index, baseLen)) { push(m.index, m.index + m[0].length); added = true; }
+    }
+    if (added && spans.length > 1) spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   }
   return spans;
 }
 
-function inSpans(spans, idx) {
-  for (const [a, b] of spans) if (idx >= a && idx < b) return true;
+function inSpans(spans, idx, limit = spans.length) {
+  if (!limit) return false;
+  if (limit <= 8) {
+    for (let i = 0; i < limit; i++) if (idx >= spans[i][0] && idx < spans[i][1]) return true;
+    return false;
+  }
+  let lo = 0, hi = limit - 1, hit = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (spans[mid][0] <= idx) { hit = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  for (let i = hit; i >= 0; i--) {
+    if (idx < spans[i][1]) return true;
+    if (spans[i][1] <= spans[hit][0] && i < hit) break;
+  }
   return false;
 }
 
@@ -67,25 +105,27 @@ export function segmentSentences(text, opts = {}) {
   }
   // post-process: merge fragments split on protected abbreviations
   const merged = [];
-  for (const s of raw) {
-    if (merged.length === 0) { merged.push({ ...s }); continue; }
+  for (let i = 0; i < raw.length; i++) {
+    const s = raw[i];
+    if (merged.length === 0) { merged.push(s); continue; }
     const prev = merged[merged.length - 1];
-    if (shouldMerge(prev, s, text, spans)) {
+    if (shouldMerge(prev, s, spans)) {
       prev.to = s.to;
       prev.text = text.slice(prev.from, prev.to);
-    } else merged.push({ ...s });
+    } else merged.push(s);
   }
   // drop whitespace-only / empty
-  const out = merged
-    .map((s) => ({ from: s.from, to: s.to, text: text.slice(s.from, s.to) }))
-    .filter((s) => /[\p{L}\p{N}]/u.test(s.text));
+  const out = [];
+  for (let i = 0; i < merged.length; i++) {
+    if (ALNUM_RE.test(merged[i].text)) out.push(merged[i]);
+  }
   return { sentences: out, usedFallback };
 }
 
 function segmentWithIntl(text, seg) {
   const out = [];
   for (const s of seg.segment(text)) {
-    const trimmedEnd = s.segment.replace(/\s+$/, "");
+    const trimmedEnd = s.segment.replace(TRAILING_WS_RE, "");
     if (trimmedEnd.length > 0) out.push({ from: s.index, to: s.index + trimmedEnd.length, text: trimmedEnd });
   }
   return out;
@@ -100,45 +140,32 @@ function fallbackSegment(text, spans) {
     const c = text[idx];
     if (c !== "." && c !== "?" && c !== "!") return false;
     if (inSpans(spans, idx)) return false;
-    // ellipses: only the last dot counts
-    if (c === "." && (text[idx + 1] === "." )) return false;
-    // decimal handled by spans; initials like J. K. — check single capital + dot + space + capital
-    // look back for token before dot
+    if (c === "." && text[idx + 1] === ".") return false;
     const before = text.slice(Math.max(0, idx - 12), idx);
-    const wordM = before.match(/([A-Za-z][A-Za-z.]*)$/);
+    const wordM = before.match(WORD_END_RE);
     if (wordM) {
       const word = wordM[1].replace(/\./g, "").toLowerCase();
       const withDots = wordM[1].toLowerCase();
       if (ABBREVS.has(word) || ABBREVS.has(withDots.replace(/\.+$/, ""))) {
-        // abbreviation: boundary only if next non-space is end or starts new paragraph (blank line) or next char uppercase + long gap?
-        // Conservative: do NOT split after e.g./i.e./Dr. unless followed by sentence end + capital AND not in abbrev list that rarely ends sentence.
-        // Known sentence-enders that may also be abbrevs: etc., vs. — allow split if followed by capital or end.
         const rest = text.slice(idx + 1);
-        const nm = rest.match(/^\s*["'”’)\]]*\s*([A-Z(])/);
         if (word === "etc" || word === "vs") {
-          if (nm || /^\s*$/.test(rest)) return true;
-          return false;
+          return Boolean(CAP_START_RE.test(rest) || /^\s*$/.test(rest));
         }
         return false;
       }
-      // single initial "J." followed by another initial or capital word: don't split
-      if (/^[A-Z]$/.test(wordM[1]) || /^[A-Z]\.$/.test(wordM[1])) return false;
-      // U.S. pattern: letter.dot.letter.dot — don't split mid-way
-      if (/^[A-Za-z]\.[A-Za-z]$/.test(wordM[1])) return false;
+      if (/^[A-Z]\.?$/.test(wordM[1])) return false;
+      if (US_ABBREV_RE.test(wordM[1])) return false;
     }
     return true;
   };
   while (i < n) {
     if (isBoundary(i)) {
-      // consume closing quotes/parens/spaces
       let end = i + 1;
-      while (end < n && /["'”’)\]]/.test(text[end])) end++;
-      // paragraph break closes fragment
+      while (end < n && CLOSE_PUNCT_RE.test(text[end])) end++;
       const chunk = text.slice(start, end);
-      if (/[\p{L}\p{N}]/u.test(chunk)) out.push({ from: start, to: end, text: chunk });
-      // skip whitespace to next start
+      if (ALNUM_RE.test(chunk)) out.push({ from: start, to: end, text: chunk });
       let ns = end;
-      while (ns < n && /[ \t]/.test(text[ns])) ns++;
+      while (ns < n && (text[ns] === " " || text[ns] === "\t")) ns++;
       if (text[ns] === "\n") {
         while (ns < n && /\s/.test(text[ns])) ns++;
       }
@@ -146,10 +173,9 @@ function fallbackSegment(text, spans) {
       i = ns;
       continue;
     }
-    // blank line closes a punctuation-free fragment
     if (text[i] === "\n" && text[i + 1] === "\n") {
       const chunk = text.slice(start, i);
-      if (/[\p{L}\p{N}]/u.test(chunk)) out.push({ from: start, to: i, text: chunk });
+      if (ALNUM_RE.test(chunk)) out.push({ from: start, to: i, text: chunk });
       let ns = i;
       while (ns < n && /\s/.test(text[ns])) ns++;
       start = ns;
@@ -159,29 +185,26 @@ function fallbackSegment(text, spans) {
     i++;
   }
   const tail = text.slice(start);
-  if (/[\p{L}\p{N}]/u.test(tail)) out.push({ from: start, to: n, text: tail });
+  if (ALNUM_RE.test(tail)) out.push({ from: start, to: n, text: tail });
   return out;
 }
 
-function shouldMerge(prev, cur, text, spans) {
-  // if prev ends with a protected abbrev or inside protected span, merge
+function shouldMerge(prev, cur, spans) {
   const prevText = prev.text;
-  const wordM = prevText.match(/([A-Za-z][A-Za-z.]*)\s*["'”’)\]]*\s*$/);
+  const wordM = prevText.match(WORD_END_TRAIL_RE);
   if (wordM) {
     const w = wordM[1].replace(/\.+$/, "").toLowerCase();
     const dotted = wordM[1].toLowerCase().replace(/\.+$/, "");
     if (ABBREVS.has(w) || ABBREVS.has(dotted)) {
       if (w === "etc" || w === "vs") {
-        // allow split when next starts with capital — already separated; keep split
-        const first = (cur.text.match(/^\s*["'“‘(\[]*\s*([A-Za-z])/) || [])[1];
+        const first = (cur.text.match(FIRST_ALPHA_RE) || [])[1];
         if (first && first === first.toUpperCase()) return false;
         return true;
       }
       return true;
     }
-    if (/^[a-z]\.[a-z]$/i.test(wordM[1].replace(/\s.*$/, ""))) return true; // U.S.
+    if (US_ABBREV_RE.test(wordM[1].replace(/\s.*$/, ""))) return true;
   }
-  // boundary inside protected span
   if (inSpans(spans, prev.to - 1)) return true;
   return false;
 }

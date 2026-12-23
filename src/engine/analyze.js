@@ -8,7 +8,7 @@ import { segmentSentences } from "./segmenter.js";
 import { countSyllables } from "./syllables.js";
 import { ari, fleschKincaid, colemanLiau, smog, displayGrade, shouldSuppressGrade } from "./readability.js";
 import { getMode, applyOverrides, sentenceMark, ENGINE_VERSION, CONFIG_VERSION } from "./config.js";
-import { makeIssue, dedupeSort, inRanges, preserveCase } from "./rules/helpers.js";
+import { makeIssue, dedupeSort, inRanges, insideRanges, preserveCase } from "./rules/helpers.js";
 import { sentenceAlternatives, openingAlternative, proseQuoteRanges, structuralMarkupRanges } from "./rules/sentences.js";
 import { findPassive } from "./rules/passive.js";
 import { findAdverbs } from "./rules/adverbs.js";
@@ -17,6 +17,8 @@ import { findVoiceIssues } from "./rules/voice.js";
 import { countGraphemes, codePointCountFast } from "./counting.js";
 
 const HAS_LETTER_RE = /[\p{L}]/u;
+const NON_ASCII_RE = /[^\x00-\x7f]/;
+const ALNUM_RUN_RE = /[\p{L}\p{N}]+/gu;
 const SCRIPT_RANGES_RE = /[\u0900-\u097F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\u0600-\u06FF\u0400-\u04FF\u0370-\u03FF\u0590-\u05FF\u0E00-\u0E7F]/g;
 const NON_ASCII_LATIN_RE = /[à-ÿā-žñçßøåæœ]/gi;
 const COMMON_EN = new Set(["the", "a", "and", "of", "to", "in", "is", "it", "you", "that", "for", "on", "with"]);
@@ -44,6 +46,7 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.eligible) {
+      t._lower = t.text.toLowerCase();
       eligibleTokens.push(t);
       totalWords++;
     } else if (HAS_LETTER_RE.test(t.text)) {
@@ -53,7 +56,7 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
   const eligibleWords = eligibleTokens.length;
 
   // Single linear sweep assigns tokens to sentences (both in document order).
-  const ordered = [...seg.sentences].sort((a, b) => a.from - b.from);
+  const ordered = seg.sentences.slice().sort((a, b) => a.from - b.from);
   const groups = ordered.map((s) => ({ s, toks: [] }));
   {
     let gi = 0;
@@ -69,9 +72,13 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
   for (let i = 0; i < tokens.length; i++) tokenByFrom.set(tokens[i].from, tokens[i]);
   const proseSentences = [];
   const allSentInfo = [];
-  for (const g of groups) {
+  let exIdx = 0;
+  const exLen = excludedRanges.length;
+  for (let gi = 0; gi < groups.length; gi++) {
+    const g = groups[gi];
     const s = g.s;
-    const fullyExcluded = excludedFully(excludedRanges, s.from, s.to);
+    while (exIdx < exLen && excludedRanges[exIdx].to <= s.from) exIdx++;
+    const fullyExcluded = excludedFullyFrom(excludedRanges, exIdx, s.from, s.to);
     const wc = g.toks.length;
     const inQuote = inRanges(quoteRanges, s.from, s.to);
     allSentInfo.push({ ...s, wordCount: wc, excluded: fullyExcluded, inQuote, _toks: g.toks });
@@ -90,7 +97,7 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
     t._chars = ch;
     C += ch;
     if (!t.isNumeric) {
-      const sy = countSyllables(t.text);
+      const sy = countSyllables(t._lower);
       Y += sy;
       if (sy >= 3) P += 1;
     }
@@ -130,15 +137,14 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
   const ignoredSet = new Set((ignoredTerms || []).map((s) => String(s).toLowerCase()));
   const personalSet = new Set((personalWords || []).map((s) => String(s).toLowerCase()));
   const ignoredRules = new Set(ignoredRuleIds || []);
-  const quoteOnly = (from, to) =>
-    modeCfg.excludeQuotes && quoteRanges.some((q) => from >= q.from && to <= q.to);
+  const checkQuotes = modeCfg.excludeQuotes && quoteRanges.length > 0;
 
   const allow = (ruleId, from, to, exact) => {
     if (ignoredRules.has(ruleId)) return false;
     if (exact && ignoredSet.has(exact.toLowerCase())) return false;
     if (exact && personalSet.has(exact.toLowerCase())) return false;
     if (inRanges(excludedRanges, from, to)) return false;
-    if (quoteOnly(from, to) && modeCfg.rules[ruleId] !== "strict") return false;
+    if (checkQuotes && insideRanges(quoteRanges, from, to) && modeCfg.rules[ruleId] !== "strict") return false;
     return true;
   };
 
@@ -320,9 +326,31 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
   }
   const paragraphs = paraSrc.split(/\r?\n[ \t]*\r?\n/).map((p) => p.trim()).filter(Boolean);
   let longParas = 0;
-  for (let i = 0; i < paragraphs.length; i++) {
-    const m = paragraphs[i].match(/[\p{L}\p{N}]+/gu);
-    if (m && m.length > modeCfg.paragraphWords) longParas++;
+  if (modeCfg.paragraphWords) {
+    for (let i = 0; i < paragraphs.length; i++) {
+      const p = paragraphs[i];
+      let wc = 0;
+      if (!NON_ASCII_RE.test(p)) {
+        let inWord = false;
+        for (let j = 0; j < p.length; j++) {
+          const c = p.charCodeAt(j);
+          const isAlnum = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+          if (isAlnum) {
+            if (!inWord) {
+              wc++;
+              inWord = true;
+              if (wc > modeCfg.paragraphWords) break;
+            }
+          } else {
+            inWord = false;
+          }
+        }
+      } else {
+        const m = p.match(ALNUM_RUN_RE);
+        wc = m ? m.length : 0;
+      }
+      if (wc > modeCfg.paragraphWords) longParas++;
+    }
   }
   if (modeCfg.paragraphWords && longParas > 0) {
     issues.push(makeIssue({
@@ -374,10 +402,10 @@ export function analyze({ text = "", mode = "clear", overrides = {}, ignoredTerm
   };
 }
 
-function excludedFully(ranges, from, to) {
+function excludedFullyFrom(ranges, startIdx, from, to) {
   if (from >= to) return true;
   let covered = from;
-  for (let i = 0; i < ranges.length; i++) {
+  for (let i = startIdx; i < ranges.length; i++) {
     const r = ranges[i];
     if (r.to <= covered) continue;
     if (r.from > covered) return false;
@@ -391,6 +419,7 @@ function excludedFully(ranges, from, to) {
 // Suppresses English rules only for clearly non-English input.
 function detectLanguage(src, eligibleTokens) {
   if (!src.trim()) return { code: "unknown", englishLikely: true };
+  if (!NON_ASCII_RE.test(src)) return { code: "en", englishLikely: true };
   SCRIPT_RANGES_RE.lastIndex = 0;
   const scriptHits = (src.match(SCRIPT_RANGES_RE) || []).length;
   const totalChars = codePointCountFast(src) || 1;

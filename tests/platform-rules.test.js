@@ -67,3 +67,27 @@ test('X thread warns on orphan manual numbering and hashtag limit', () => {
   assert.ok(res.issues.some((i) => i.ruleId === 'platform:thread-orphan-number'));
   assert.ok(res.issues.some((i) => i.ruleId === 'platform:hashtag-count'));
 });
+
+test('splitParts ignores --- inside YAML frontmatter and fenced code blocks', async () => {
+  const { splitParts } = await import('../src/engine/platform.js');
+  const { scanDocument } = await import('../src/engine/markdown.js');
+  const text = [
+    '---',
+    'title: Example',
+    '---',
+    '',
+    'First post with code:',
+    '```md',
+    '---',
+    '```',
+    '',
+    '---',
+    '',
+    'Second post body.',
+  ].join('\n');
+  const { excludedRanges } = scanDocument(text, { partSeparator: '---', disableSetext: true });
+  const parts = splitParts(text, '---', excludedRanges);
+  assert.equal(parts.length, 2);
+  assert.ok(parts[0].rawMarkdown.includes('```md\n---\n```'));
+  assert.equal(parts[1].rawMarkdown.trim(), 'Second post body.');
+});
