@@ -1,0 +1,72 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and upload to a GitHub Release (e.g. v2.2.0)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  mac:
+    uses: ./.github/workflows/mac-build.yml
+    with:
+      build_ref: ${{ inputs.tag || github.ref }}
+  win:
+    uses: ./.github/workflows/win-build.yml
+    with:
+      build_ref: ${{ inputs.tag || github.ref }}
+  publish:
+    needs: [mac, win]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: blunted-macos-aarch64-unsigned
+          path: artifacts/mac
+      - uses: actions/download-artifact@v4
+        with:
+          name: blunted-windows-x64-unsigned
+          path: artifacts/win
+      - name: verify artifacts and assemble release upload
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          VER="${TAG#v}"
+          DMG="artifacts/mac/blunted_${VER}_aarch64.dmg"
+          EXE="artifacts/win/blunted_${VER}_x64-setup.exe"
+          ZIP="artifacts/win/blunted-win-x64-setup.zip"
+          test -f "$DMG" || { echo "Missing $DMG" >&2; ls -la artifacts/mac; exit 1; }
+          test -f "$EXE" || { echo "Missing $EXE" >&2; ls -la artifacts/win; exit 1; }
+          test -f "$ZIP" || { echo "Missing $ZIP" >&2; ls -la artifacts/win; exit 1; }
+          cmp artifacts/mac/index.html artifacts/win/index.html || { echo "Portable index.html mismatch between macOS and Windows builds" >&2; exit 1; }
+          mkdir -p release-upload
+          cp "$DMG" "$EXE" "$ZIP" artifacts/mac/index.html release-upload/
+          (cd release-upload && LC_ALL=C sha256sum "blunted_${VER}_aarch64.dmg" "blunted_${VER}_x64-setup.exe" blunted-win-x64-setup.zip index.html > SHA256SUMS.txt)
+          ls -la release-upload
+          wc -c release-upload/*
+          cat release-upload/SHA256SUMS.txt
+      - name: upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-upload/* --clobber
+          else
+            gh release create "$TAG" release-upload/* --draft --title "blunted $TAG" --generate-notes
+          fi
