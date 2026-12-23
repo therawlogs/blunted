@@ -3,25 +3,55 @@
 All notable changes to blunted will be documented here. Format follows
 (loosely) Keep a Changelog.
 
-## [Unreleased]
+## [2.2.0] - 2026-12-23
 
-### Changed (2026-12-20)
+### Added
 
-- Switched original blunted code from proprietary (`UNLICENSED`) to the **MIT + NO CLAUDE
-  License (`MITNC-1.0`, SPDX `LicenseRef-MITNC-1.0`)** (source-available, not OSI Open
-  Source) and made `therawlogs/blunted` public on GitHub. Bundled Harper 3.0.0 remains
-  Apache-2.0.
-- Updated package metadata (`package.json`, `package-lock.json`, `src-tauri/Cargo.toml`),
-  repository docs (`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`,
-  `website/README.md`), and the website (`website/public/index.html`,
-  `website/public/release-v2.1.html`) to reflect public source availability and `MITNC-1.0`.
-
-### Added (2026-12-20)
-
+- **Platform targets (`Cmd/Ctrl+Shift+T`):** built-in **General**, **X Post**,
+  **X Thread** (single buffer with `---` breaks, weighted 280-char counting,
+  fold/break/overflow guides, and Read card preview), **X Article**, **Ghost Post**
+  (auto-slug and frontmatter), and **Ghost Page** targets. Adds a **Platform** review
+  pass separating blockers from advisories, plus **Adapt for platform…** linked draft
+  creation without altering the source manuscript.
+- **Personal voice & formatting (`Settings → Review`):** two-layer author voice
+  settings covering identity, voice words, avoid words, house-style replacements,
+  formatting rules (quotes, em-dashes, Oxford comma, bullet markers), sign-off/CTA
+  snippets, and sample-based style learning requiring writer approval.
+- **Opt-in direct publishing (`Cmd/Ctrl+Shift+P`, `Settings → Connectors`):** desktop
+  publishing to **Ghost** (Admin API HS256 JWT, draft-first with conflict checks),
+  **X** (OAuth 1.0a static keys, 2-step live confirmation, partial-thread resume),
+  any **HTTPS Webhook** (HMAC-SHA256 signed), and SHA-256-pinned **Local CLI**
+  executables. Remains offline by default with zero Blunted servers, secrets in OS
+  Keychain / Credential Manager, and private `editorial` material structurally
+  excluded from payloads. Portable HTML stays air-gapped with one-click Rich HTML,
+  thread text, frontmatter Markdown handoff, and publish receipt logging.
 - Embedded the full `MITNC-1.0` license notice inside **Settings → Library → About
   blunted → License (MITNC-1.0)** via `src/ui/shell.html` and `scripts/build.mjs`.
 - Added `website/public/robots.txt` blocking Anthropic crawlers (`ClaudeBot`,
   `Claude-Web`, `Claude-User`, `Claude-SearchBot`, `anthropic-ai`).
+- Added tag-triggered `.github/workflows/release.yml` to verify cross-OS
+  deterministic portable HTML and attach packaged macOS/Windows installers, portable
+  `index.html`, and unified `SHA256SUMS.txt` directly to GitHub Releases.
+
+### Changed
+
+- Switched original blunted code from proprietary (`UNLICENSED`) to the **MIT + NO CLAUDE
+  License (`MITNC-1.0`, SPDX `LicenseRef-MITNC-1.0`)** (source-available, not OSI Open
+  Source) and made `therawlogs/blunted` public on GitHub. Updated package metadata,
+  repository docs, and the website to reflect public source availability and `MITNC-1.0`.
+- **Footprint & performance optimization (Profile 2b):** replaced the bundled Harper
+  3.0.0 WASM binary with native OS `spellcheck="true"` plus local Clarity, Voice,
+  Structure, and Platform rules (portable `dist/index.html` reduced from `27.86 MB`
+  to `~312 KB`; macOS DMG `~1.5 MiB` and Windows NSIS `~1.2 MiB` vs `~11 MB`).
+  Removed all Tauri plugins (`0` plugins, `6` unique direct Rust crates, native `rfd`,
+  native macOS `NSPasteboard` / Windows `CF_HTML` clipboard, hardened `CurlTransport`,
+  `opt-level = "z"` / fat LTO); trimmed npm dependencies to `0` prod / `1` dev
+  (`esbuild`); added fast-path ASCII/punctuation X weighted counting (`~6×` faster)
+  and lazy/binary-searched `analyze()`; pruned checked-in installers, historical
+  `docs/evidence/`, and unused `icon-1024.png`.
+
+See [the v2.2.0 release record](docs/v2.2-release.md) for verification receipts and
+remaining platform/human acceptance gates.
 
 ## [2.1.0] - 2026-12-07
 

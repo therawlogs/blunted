@@ -8,8 +8,12 @@ on:
         description: Git ref to build (empty uses this workflow ref)
         required: false
         type: string
-  push:
-    tags: ["v*"]
+  workflow_call:
+    inputs:
+      build_ref:
+        description: Git ref to build (empty uses caller ref)
+        required: false
+        type: string
 jobs:
   build-win:
     runs-on: windows-latest

@@ -47,6 +47,15 @@ vocabulary inputs, macOS native Print, v2.0 Keep dismissal resets, profile thres
 validation, desktop settings export, Markdown heading/code proofreading boundaries,
 and passive-voice false positives/duplicates. See [the v2.1.0 release record](docs/v2.1-release.md).
 
+**v2.2.0** transitions original blunted code to the source-available
+**MIT + NO CLAUDE (`MITNC-1.0`)** license, adds X and Ghost platform targeting
+(`Cmd/Ctrl+Shift+T`), two-layer personal voice settings, and opt-in direct publishing
+(`Cmd/Ctrl+Shift+P`) alongside air-gapped portable handoff. It also removes the
+bundled Harper WASM binary in favor of native OS `spellcheck="true"` plus local rules,
+shrinking portable `dist/index.html` to `~312 KB` and desktop installers to `~1.5 MiB`
+(macOS) / `~1.2 MiB` (Windows) with zero Tauri plugins. See
+[the v2.2.0 release record](docs/v2.2-release.md).
+
 Find (Cmd/Ctrl+F), bold/italic (Cmd/Ctrl+B / Cmd/Ctrl+I), and next/previous
 review note (F2 / Shift+F2) work from the keyboard. New articles start in Write
 mode. Preferences remain available while drafting.
@@ -92,14 +101,15 @@ and frontmatter Markdown handoff.
 
 ## Download & run
 
-Get [blunted v2.1.0](https://www.useblunted.com/): Mac Apple Silicon DMG or Windows
-x64 installer. Checksums, CI artifact links, and publication details are in
-[the v2.1.0 release record](docs/v2.1-release.md).
+Get [blunted v2.2.0](https://www.useblunted.com/) or download directly from
+[GitHub Releases](https://github.com/therawlogs/blunted/releases/latest): Mac Apple
+Silicon DMG, Windows x64 installer, or portable `index.html`. Checksums, CI artifact
+links, and publication details are in [the v2.2.0 release record](docs/v2.2-release.md).
 
 The Mac app is ad-hoc signed, without Developer ID signing or notarization.
 The Windows installer is unsigned. Compare downloads against the published
-SHA-256 checksums on [the v2.1 release page](https://www.useblunted.com/release-v2.1.html)
-and in [the v2.1.0 release record](docs/v2.1-release.md). See [Mac details](docs/mac-release.md) and
+SHA-256 checksums on [the v2.2 release page](https://www.useblunted.com/release-v2.2.html)
+and in [the v2.2.0 release record](docs/v2.2-release.md). See [Mac details](docs/mac-release.md) and
 [Windows details](docs/win-release.md) for platform limitations.
 
 For portable HTML, download `index.html` and open it locally in your browser.
