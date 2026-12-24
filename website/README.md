@@ -34,7 +34,7 @@ The project Ignored Build Step is `git diff --quiet HEAD^ HEAD -- .`, executed i
 
 Desktop Mac/Windows builds remain separate GitHub Actions workflows triggered by version tags or manual dispatch; Vercel does not run Cargo, Tauri or the root npm build. Root JavaScript CI still runs normally.
 
-The v2.2.0 buttons link directly to the GitHub Release assets (`https://github.com/therawlogs/blunted/releases/download/v2.2.0/blunted_2.2.0_aarch64.dmg`, SHA-256 `2bfccf58a0df8db8140280fe6ea9db8a43562eb433d727dc0854801eaa171a34`, and `https://github.com/therawlogs/blunted/releases/download/v2.2.0/blunted_2.2.0_x64-setup.exe`, SHA-256 `52daa61a02cccf7ba97db4000e110e1480d8e4d866028836ca5ed217602a2e0a`). The release-status page (`/release-v2.2.html`) also lists portable `index.html` (`e0fc563f4d8be71b0506585bc49cad244a5d8d345ae3324fc79420b517d763cc`) and discloses pending native and human acceptance.
+The v2.2.1 buttons link directly to the GitHub Release assets (`https://github.com/therawlogs/blunted/releases/download/v2.2.1/blunted_2.2.1_aarch64.dmg`, SHA-256 `c5774be4be73230494b6230dcb9b47914ee8eac51bd6bcd77f8f12eebe7560df`, and `https://github.com/therawlogs/blunted/releases/download/v2.2.1/blunted_2.2.1_x64-setup.exe`, SHA-256 `8dfb4892c15841f7a29ac842ca4550b9d1c5387efb0af774cffe8f23f8224b1e`). The release-status page (`/release-v2.2.html`) also lists portable `index.html` (`ed6dce735cacd443be7cd6aeb311df65409663468cbbf842a197c05f8d3d6620`) and discloses pending native and human acceptance.
 
 ## License and crawlers
 
