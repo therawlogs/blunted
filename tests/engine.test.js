@@ -230,3 +230,53 @@ test("ignoring adverb does not suppress intensifier and 'in the event that' is n
   assert.equal(matches.length, 1);
   assert.equal(matches[0].ruleId, "wordiness");
 });
+
+test("countWords ASCII fast path matches Unicode regex on contractions, hyphens, numbers, and Unicode", async () => {
+  const { countWords } = await import("../src/engine/tokenizer.js");
+  const legacyCount = (text) => {
+    const matches = String(text).match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*(?:-[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*)*/gu);
+    if (!matches) return 0;
+    let count = 0;
+    for (const m of matches) if (/[\p{L}]/u.test(m)) count++;
+    return count;
+  };
+  const cases = [
+    "",
+    "   \n\t  ",
+    "123 4567 3.14",
+    "don't stop — it's well-known state-of-the-art code in 2026!",
+    "can't-stop won't-stop O'Neill's 100-meter dash 2nd v2",
+    "café naïve résumé — über-cool d’été 🚀 42",
+    "a-b-c 123-456 123-abc abc-123",
+    "--- *** ... foo's 'quoted' 'a' -leading trailing-",
+  ];
+  for (const tc of cases) {
+    assert.equal(countWords(tc), legacyCount(tc), `countWords mismatch for ${JSON.stringify(tc)}`);
+  }
+});
+
+test("proseQuoteRanges handles straight, curly, guillemets, contractions, and unmatched quotes", async () => {
+  const { proseQuoteRanges } = await import("../src/engine/rules/sentences.js");
+  const straight = proseQuoteRanges('He said "hello world" and left.');
+  assert.equal(straight.ambiguous, false);
+  assert.equal(straight.ranges.length, 1);
+  assert.equal('He said "hello world" and left.'.slice(straight.ranges[0].from, straight.ranges[0].to), '"hello world"');
+
+  const curly = proseQuoteRanges("She wrote “clear prose” while it’s raining.");
+  assert.equal(curly.ambiguous, false);
+  assert.equal(curly.ranges.length, 1);
+  assert.equal("She wrote “clear prose” while it’s raining.".slice(curly.ranges[0].from, curly.ranges[0].to), "“clear prose”");
+
+  const guillemets = proseQuoteRanges("Il dit «bonjour» aujourd'hui.");
+  assert.equal(guillemets.ambiguous, false);
+  assert.equal(guillemets.ranges.length, 1);
+  assert.equal("Il dit «bonjour» aujourd'hui.".slice(guillemets.ranges[0].from, guillemets.ranges[0].to), "«bonjour»");
+
+  const contractionOnly = proseQuoteRanges("It's fine and don't worry about O'Brien's notes.");
+  assert.equal(contractionOnly.ambiguous, false);
+  assert.equal(contractionOnly.ranges.length, 0);
+
+  const unmatched = proseQuoteRanges('She said "open without closing.');
+  assert.equal(unmatched.ambiguous, true);
+  assert.equal(unmatched.ranges.length, 0);
+});

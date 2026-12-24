@@ -303,12 +303,14 @@ export function edRemap(article, oldBody, newBody) {
   const editorial = edEnsure(article);
   if (typeof oldBody !== 'string' || typeof newBody !== 'string') throw new Error('Anchor update requires article text.');
   if (oldBody === newBody) { editorial.anchorBody = newBody; return editorial; }
+  const anchored = edAnchoredRecords(editorial);
+  if (!anchored.length) { editorial.anchorBody = newBody; return editorial; }
   let prefix = 0;
   while (prefix < oldBody.length && prefix < newBody.length && oldBody[prefix] === newBody[prefix]) prefix++;
   let oldEnd = oldBody.length, newEnd = newBody.length;
   while (oldEnd > prefix && newEnd > prefix && oldBody[oldEnd - 1] === newBody[newEnd - 1]) { oldEnd--; newEnd--; }
   const delta = newEnd - oldEnd;
-  for (const record of edAnchoredRecords(editorial)) {
+  for (const record of anchored) {
     const anchor = record.anchor;
     const wasValid = !anchor.detached && oldBody.slice(anchor.from, anchor.to) === anchor.exactText;
     const candidates = edOccurrences(newBody, anchor.exactText);

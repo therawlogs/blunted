@@ -5,10 +5,20 @@
 // Offsets are UTF-16 half-open [from,to) into the original string.
 
 const WORD_RE = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*(?:-[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*)*/gu;
-const ASCII_WORD_RE = /^[A-Za-z]+$/;
 const NUMERIC_RE = /^[0-9]+(?:[.,][0-9]+)*$/;
 const HAS_LETTER_RE = /[\p{L}]/u;
 const LETTER_DIGIT_RE = /[\p{L}\p{N}]/u;
+const NON_ASCII_RE = /[^\x00-\x7f]/;
+
+function isAsciiLetters(s) {
+  const len = s.length;
+  if (!len) return false;
+  for (let i = 0; i < len; i++) {
+    const c = s.charCodeAt(i);
+    if (!((c >= 65 && c <= 90) || (c >= 97 && c <= 122))) return false;
+  }
+  return true;
+}
 
 export function tokenize(text, excludedRanges = []) {
   const tokens = [];
@@ -22,7 +32,7 @@ export function tokenize(text, excludedRanges = []) {
     const to = from + raw.length;
     while (ri < rLen && excludedRanges[ri].to <= from) ri++;
     const excluded = ri < rLen && excludedRanges[ri].from < to;
-    if (ASCII_WORD_RE.test(raw)) {
+    if (isAsciiLetters(raw)) {
       tokens.push({ text: raw, from, to, excluded, isNumeric: false, isEmoji: false, eligible: !excluded });
       continue;
     }
@@ -66,9 +76,31 @@ export function countLettersDigits(tokenText) {
   return n;
 }
 
+function isAsciiAlnum(c) {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
 export function countWords(text) {
   if (!text) return 0;
-  const matches = String(text).match(WORD_RE);
+  const src = String(text);
+  if (!NON_ASCII_RE.test(src)) {
+    const len = src.length;
+    let count = 0, i = 0;
+    while (i < len) {
+      if (!isAsciiAlnum(src.charCodeAt(i))) { i++; continue; }
+      let hasLetter = false;
+      while (i < len) {
+        const c = src.charCodeAt(i);
+        if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) { hasLetter = true; i++; }
+        else if (c >= 48 && c <= 57) { i++; }
+        else if ((c === 39 || c === 45) && i + 1 < len && isAsciiAlnum(src.charCodeAt(i + 1))) { i++; }
+        else break;
+      }
+      if (hasLetter) count++;
+    }
+    return count;
+  }
+  const matches = src.match(WORD_RE);
   if (!matches) return 0;
   let count = 0;
   for (let i = 0; i < matches.length; i++) {
