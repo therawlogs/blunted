@@ -3,6 +3,44 @@
 All notable changes to blunted will be documented here. Format follows
 (loosely) Keep a Changelog.
 
+## [2.2.1] - 2026-12-24
+
+### Fixed
+
+- Added an inline SVG favicon in `src/ui/shell.html` to eliminate `/favicon.ico` HTTP
+  404 requests when serving the portable build over HTTP.
+- Refined the Ghost Post details drawer grid (`.meta-field` / `.meta-field-head`) with
+  external `<label>` alignment, immediate live character counters (including after
+  clicking **From title**), and a single-line right-aligned **From title** button.
+- Replaced sticky centered notices in Review mode with an auto-dismissing `showNotice()`
+  toast (`4,000 ms`, while persistent storage/recovery warnings remain visible)
+  anchored in the bottom-left gutter at `>= 1040px` and top-right below the masthead
+  on narrower viewports (`<= 1039px`), with `pointer-events: none`.
+- Fixed X thread **Copy full thread** so `prefix-slash` (`1/2 ...`) and `prefix-dot`
+  (`1. ...`) numbering are preserved as prefixes instead of appended at the end.
+
+### Changed
+
+- Optimized the analysis engine, writer helpers, and platform projection with hoisted
+  regexes, `indexOf` guards, zero-alloc ASCII fast paths (`countWords`,
+  `detectLanguage`, long-paragraph counting, lowercase-keyed syllable cache),
+  binary-search range checks, monotonic cursors, and batched run emission — cutting
+  20k-word `analyze()` median from `126.98 ms` to `74.65 ms` (`-41%`),
+  `structureReport()` from `12.69 ms` to `2.50 ms` (`-80%`), and
+  `evaluatePlatform(20k Ghost)` from `12.07 ms` to `3.16 ms` (`-74%`).
+- Optimized UI runtime with lazy dismissal key calculation, `Set` for ignored rules,
+  `Map` indexing for kept passages, single-loop closest-match selection,
+  `DocumentFragment` batching across backdrop/outline/reading/thread renders, cached
+  status slots, hidden backdrop/scroll/click guards, and `state.editorial` guards —
+  lowering Chrome typing latency p50 from `2.0 / 2.8 / 6.1 ms` to
+  `1.5 / 1.8 / 4.2 ms` (`1k / 5k / 20k` words).
+- Moved blocking connector config loads and SHA-256 file hashing inside
+  `spawn_blocking` across `blunted_connector_test`, `blunted_publish_dry_run`,
+  `blunted_publish_execute`, and `blunted_cli_pick_and_hash` in `src-tauri/src/main.rs`.
+
+See [the v2.2.1 release record](docs/v2.2.1-release.md) for verification receipts and
+remaining platform/human acceptance gates.
+
 ## [2.2.0] - 2026-12-23
 
 ### Added
