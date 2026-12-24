@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="blunted v2.2 release notes, download checks, and outstanding acceptance tests.">
-<title>blunted v2.2 — Release notes</title>
+<meta name="description" content="blunted v2.2.1 release notes, download checks, and outstanding acceptance tests.">
+<title>blunted v2.2.1 — Release notes</title>
 <style>
 :root{color-scheme:light;--ink:#22252a;--muted:#686d73;--blue:#416391}*{box-sizing:border-box}body{margin:0;background:#fff;color:var(--ink);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}header,main{width:min(760px,calc(100% - 48px));margin:auto}header{padding:24px 0}header a{color:var(--ink);text-decoration:none;font-size:20px;font-weight:600}header img{width:27px;height:27px;vertical-align:-6px;margin-right:8px;border-radius:7px}main{padding:28px 0 72px}h1{font:500 clamp(36px,6vw,52px)/1.15 Georgia,serif;margin:0 0 16px}h2{font-size:20px;margin:32px 0 8px}p,li{max-width:68ch}ul{padding-left:24px}a{color:var(--blue);text-underline-offset:3px}a:focus-visible{outline:3px solid var(--blue);outline-offset:4px}.muted{color:var(--muted)}.downloads{display:flex;flex-wrap:wrap;gap:12px;margin:26px 0}.downloads a{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:11px 20px;border-radius:26px;background:var(--ink);color:#fff;text-decoration:none;font-weight:600}.downloads a:hover{background:var(--blue)}code{overflow-wrap:anywhere}
 </style>
@@ -12,13 +12,19 @@
 <body>
 <header><a href="/"><img src="/icon.png" alt="">blunted</a></header>
 <main>
-<h1>blunted v2.2</h1>
-<p class="muted">Released 23 December 2026 · Offline writing for macOS and Windows</p>
-<p>Write quietly, then take a focused second look. Version 2.2 transitions original blunted code to the source-available MIT + NO CLAUDE License (<code>MITNC-1.0</code>), adds X and Ghost platform targeting (<code>Cmd/Ctrl+Shift+T</code>) with a dedicated Platform review pass and linked draft adaptation, adds two-layer personal voice and formatting settings (including sample-based style learning), and adds opt-in direct publishing (<code>Cmd/Ctrl+Shift+P</code>) to Ghost, X, HTTPS Webhooks, and SHA-256-pinned local CLIs alongside air-gapped portable handoff. It also removes the bundled Harper WASM binary in favor of native OS spellcheck plus local rules, shrinking the macOS DMG to ~1.5 MiB, the Windows installer to ~1.2 MiB, and portable <code>index.html</code> to 312 KB with zero Tauri plugins.</p>
-<div class="downloads"><a href="https://github.com/therawlogs/blunted/releases/download/v2.2.0/blunted_2.2.0_aarch64.dmg">Download for macOS</a><a href="https://github.com/therawlogs/blunted/releases/download/v2.2.0/blunted_2.2.0_x64-setup.exe">Download for Windows</a></div>
-<p class="muted">Also on the <a href="https://github.com/therawlogs/blunted/releases/tag/v2.2.0">v2.2.0 GitHub Release</a>: portable <code>index.html</code>, <code>blunted-win-x64-setup.zip</code>, and <code>SHA256SUMS.txt</code>. The Windows installer is unsigned, so Windows may show a safety notice when you open it.</p>
+<h1>blunted v2.2.1</h1>
+<p class="muted">Released 24 December 2026 · Offline writing for macOS and Windows</p>
+<p>Write quietly, then take a focused second look. Version 2.2 transitions original blunted code to the source-available MIT + NO CLAUDE License (<code>MITNC-1.0</code>), adds X and Ghost platform targeting (<code>Cmd/Ctrl+Shift+T</code>) with a dedicated Platform review pass and linked draft adaptation, adds two-layer personal voice and formatting settings (including sample-based style learning), and adds opt-in direct publishing (<code>Cmd/Ctrl+Shift+P</code>) to Ghost, X, HTTPS Webhooks, and SHA-256-pinned local CLIs alongside air-gapped portable handoff. It also removes the bundled Harper WASM binary in favor of native OS spellcheck plus local rules, shrinking the macOS DMG to ~1.5 MiB, the Windows installer to ~1.2 MiB, and portable <code>index.html</code> to ~320 KB with zero Tauri plugins.</p>
+<div class="downloads"><a href="https://github.com/therawlogs/blunted/releases/download/v2.2.1/blunted_2.2.1_aarch64.dmg">Download for macOS</a><a href="https://github.com/therawlogs/blunted/releases/download/v2.2.1/blunted_2.2.1_x64-setup.exe">Download for Windows</a></div>
+<p class="muted">Also on the <a href="https://github.com/therawlogs/blunted/releases/tag/v2.2.1">v2.2.1 GitHub Release</a>: portable <code>index.html</code>, <code>blunted-win-x64-setup.zip</code>, and <code>SHA256SUMS.txt</code>. The Windows installer is unsigned, so Windows may show a safety notice when you open it.</p>
+<h2>What’s new in v2.2.1</h2>
+<ul>
+<li>UI polish: added an inline SVG favicon (eliminating <code>/favicon.ico</code> 404s), aligned the Ghost Post details grid with a single-line <strong>From title</strong> button and live slug counter, and moved transient notices to a non-overlapping, auto-dismissing bottom-left toast (top-right below the masthead on narrower Review viewports).</li>
+<li>Bug fix: X thread <strong>Copy full thread</strong> now preserves <code>1/N</code> and <code>1.</code> prefix numbering instead of appending them.</li>
+<li>Performance &amp; desktop shell: faster engine, writer, platform, and UI paths (cutting 20k-word analysis by 41%, structure reports by 80%, Ghost checks by 74%, and Chrome typing p50 from <code>2.0/2.8/6.1 ms</code> to <code>1.5/1.8/4.2 ms</code>) plus <code>spawn_blocking</code> hygiene for connector, dry-run, publish, and SHA-256 commands.</li>
+</ul>
 <h2>Verify the installer</h2>
-<p>SHA-256 macOS DMG: <code>2bfccf58a0df8db8140280fe6ea9db8a43562eb433d727dc0854801eaa171a34</code><br>SHA-256 Windows EXE: <code>52daa61a02cccf7ba97db4000e110e1480d8e4d866028836ca5ed217602a2e0a</code><br>SHA-256 Portable HTML (<code>index.html</code>): <code>e0fc563f4d8be71b0506585bc49cad244a5d8d345ae3324fc79420b517d763cc</code></p>
+<p>SHA-256 macOS DMG: <code>c5774be4be73230494b6230dcb9b47914ee8eac51bd6bcd77f8f12eebe7560df</code><br>SHA-256 Windows EXE: <code>8dfb4892c15841f7a29ac842ca4550b9d1c5387efb0af774cffe8f23f8224b1e</code><br>SHA-256 Portable HTML (<code>index.html</code>): <code>ed6dce735cacd443be7cd6aeb311df65409663468cbbf842a197c05f8d3d6620</code></p>
 <h2>Before upgrading</h2>
 <p>Export a complete working copy of valuable articles. Older versions before v2.0 do not support these editorial workflows, and safe downgrade behavior is not claimed. Ordinary Markdown, text, Copy, Read, Print, and publish payloads exclude private editorial material; the complete working copy also contains private notes, cuts, checkpoints, and alternatives.</p>
 <h2>Checks still pending</h2>
