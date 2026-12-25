@@ -2,9 +2,16 @@
   const menu = document.querySelector('.menu-toggle');
   const mobile = document.querySelector('#mobile-menu');
   const closeMenu = () => { menu.setAttribute('aria-expanded', 'false'); mobile.hidden = true; };
-  menu.addEventListener('click', () => { const opening = menu.getAttribute('aria-expanded') !== 'true'; menu.setAttribute('aria-expanded', String(opening)); mobile.hidden = !opening; });
+  menu.addEventListener('click', () => {
+    const opening = menu.getAttribute('aria-expanded') !== 'true';
+    menu.setAttribute('aria-expanded', String(opening));
+    mobile.hidden = !opening;
+  });
   mobile.addEventListener('click', event => { if (event.target.closest('a')) closeMenu(); });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape' && !mobile.hidden) { closeMenu(); menu.focus(); } });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !mobile.hidden) { closeMenu(); menu.focus(); }
+  });
+
   function enableFeatureTabs(list) {
     const tabs = [...list.querySelectorAll('.feature')];
     const panels = tabs.map(tab => document.getElementById(tab.hash.slice(1)));
@@ -59,7 +66,32 @@
     });
   }
 
+  function highlightRecommendedDownload() {
+    if (typeof navigator === 'undefined') return;
+    const ua = String(navigator.userAgent || '');
+    const plat = String(navigator.platform || '');
+    const os = /Mac/i.test(plat) || /Macintosh|Mac OS X/i.test(ua)
+      ? 'mac'
+      : /Win/i.test(plat) || /Windows/i.test(ua)
+        ? 'win'
+        : null;
+    if (!os) return;
+    const card = document.querySelector(`.dl-card[data-os="${os}"]`);
+    if (card) card.classList.add('is-recommended');
+  }
+
   const features = document.querySelector('.feature-list');
   if (features) enableFeatureTabs(features);
-  if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) { document.documentElement.classList.add('js-motion'); const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { entry.target.classList.add('visible'); observer.unobserve(entry.target); } }), { threshold: .08 }); document.querySelectorAll('.reveal').forEach(element => observer.observe(element)); }
+  highlightRecommendedDownload();
+
+  if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.documentElement.classList.add('js-motion');
+    const observer = new IntersectionObserver(entries => entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('visible');
+        observer.unobserve(entry.target);
+      }
+    }), { threshold: 0.08 });
+    document.querySelectorAll('.reveal').forEach(element => observer.observe(element));
+  }
 })();

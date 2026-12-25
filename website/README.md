@@ -24,7 +24,7 @@ Visit http://localhost:4173. No install/build step is required. This is a static
 
 The Write, Review and Keep descriptions live in `public/index.html`. Each experience link targets a readable section. `public/site.js` enhances those links into keyboard-operated tabs. From the repository root, `npm test` covers the HTML fallback, tab navigation and page freshness alongside the app tests.
 
-The homepage includes an illustrative writing desk and a screenshot of the app; neither is an interactive editor. When releasing a new desktop version, update all version labels and asset URLs in `public/index.html` together and verify each asset against the published release.
+The homepage pairs a minimal hero and real 2× Retina screenshot of blunted v2.2.1 Review mode (`public/blunted-sample-article.png`) with the tabbed Experience section, three core capability summaries, and direct download buttons for all five v2.2.1 release assets. When releasing a new desktop version, update all version labels, file sizes, checksums, and asset URLs in `public/index.html` and `public/release-v2.2.html` together and verify each asset against the published release.
 
 ## Automatic deployments
 
@@ -34,7 +34,7 @@ The project Ignored Build Step is `git diff --quiet HEAD^ HEAD -- .`, executed i
 
 Desktop Mac/Windows builds remain separate GitHub Actions workflows triggered by version tags or manual dispatch; Vercel does not run Cargo, Tauri or the root npm build. Root JavaScript CI still runs normally.
 
-The v2.2.1 buttons link directly to the GitHub Release assets (`https://github.com/therawlogs/blunted/releases/download/v2.2.1/blunted_2.2.1_aarch64.dmg`, SHA-256 `c5774be4be73230494b6230dcb9b47914ee8eac51bd6bcd77f8f12eebe7560df`, and `https://github.com/therawlogs/blunted/releases/download/v2.2.1/blunted_2.2.1_x64-setup.exe`, SHA-256 `8dfb4892c15841f7a29ac842ca4550b9d1c5387efb0af774cffe8f23f8224b1e`). The release-status page (`/release-v2.2.html`) also lists portable `index.html` (`ed6dce735cacd443be7cd6aeb311df65409663468cbbf842a197c05f8d3d6620`) and discloses pending native and human acceptance.
+Both `public/index.html` and `public/release-v2.2.html` provide direct download buttons for all 5 v2.2.1 GitHub Release assets: `blunted_2.2.1_aarch64.dmg` (`1,619,823` B, SHA-256 `c5774be4be73230494b6230dcb9b47914ee8eac51bd6bcd77f8f12eebe7560df`), `blunted_2.2.1_x64-setup.exe` (`1,237,368` B, SHA-256 `8dfb4892c15841f7a29ac842ca4550b9d1c5387efb0af774cffe8f23f8224b1e`), portable `index.html` (`319,587` B, SHA-256 `ed6dce735cacd443be7cd6aeb311df65409663468cbbf842a197c05f8d3d6620`), `blunted-win-x64-setup.zip` (`1,218,616` B, SHA-256 `47ec8516f99ad413766d4c387edce957d81bef011d605262cf0f4a2706202a00`), and `SHA256SUMS.txt` (`355` B, SHA-256 `2c87acb1d75f15b8dda7fb6ad7a40bde65f6c6ff58ae8b364c336a43efd6eb7a`), plus pending native and human acceptance disclosures.
 
 ## License and crawlers
 
