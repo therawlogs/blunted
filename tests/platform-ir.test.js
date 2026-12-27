@@ -14,6 +14,14 @@ test('single-buffer thread splitting handles --- outside frontmatter and fenced 
   assert.ok(parts[1].rawMarkdown.includes('```\n---\n```'));
 });
 
+test('a separator inside a CRLF code fence does not split a thread', () => {
+  const first = 'First post\r\n\r\n```yaml\r\n---\r\nkey: value\r\n```';
+  const text = first + '\r\n\r\n---\r\n\r\nSecond post';
+  const scan = scanDocument(text, getPlatformScanOptions(PLATFORMS['x:thread']));
+  const parts = splitParts(text, '---', scan.excludedRanges);
+  assert.deepEqual(parts.map((part) => part.rawMarkdown), [first, 'Second post']);
+});
+
 test('disableSetext prevents thread --- from turning preceding prose into H2 in both scanDocument and articleBlocks', () => {
   const text = 'Final line of post one\n---\nPost two starts here';
   const scanOpts = getPlatformScanOptions(PLATFORMS['x:thread']);
