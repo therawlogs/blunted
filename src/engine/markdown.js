@@ -9,7 +9,7 @@ function escapeRegexLocal(s) {
 }
 
 const FM_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n(---|\.\.\.)[ \t]*(\r?\n|$)/;
-const FENCE_RE = /(^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\2[ \t]*(?=\n|$)/g;
+const FENCE_RE = /(^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\2[ \t]*(?=\r?\n|$)/g;
 const INLINE_RE = /`[^`\n]+`/g;
 const ATX_RE = /^\s{0,3}#{1,6}\s+\S/;
 const SETEXT_RE = /^\s{0,3}(=+|-+)\s*$/;

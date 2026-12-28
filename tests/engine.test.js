@@ -39,6 +39,16 @@ test("acceptance 3: markdown scope", () => {
   assert.ok(r2.issues.some((i) => i.ruleId === "passive"), "link label prose still works");
 });
 
+test("CRLF code fences suppress suggestions without shifting the following prose", () => {
+  for (const fence of ["```", "~~~"]) {
+    const text = ["😀", fence + "js", "This was written very quickly.", fence, "", "It was written yesterday."].join("\r\n");
+    const { issues } = analyze({ text });
+    const start = text.lastIndexOf("was written");
+    const passive = issues.filter((i) => i.ruleId === "passive");
+    assert.deepEqual(passive.map((i) => [i.from, i.to]), [[start, start + "was written".length]]);
+  }
+});
+
 // 4. UTF-16 offsets after emoji / accents
 test("acceptance 4: offsets select phrases", () => {
   const text = "😀 café was written quickly.";
