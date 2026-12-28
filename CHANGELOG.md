@@ -3,6 +3,20 @@
 All notable changes to blunted will be documented here. Format follows
 (loosely) Keep a Changelog.
 
+## [2.2.2] - 2026-12-28
+
+### Fixed
+
+- Recognized Markdown closing backtick and tilde code fences before CRLF (`\r\n`) line
+  endings followed by another line (`src/engine/markdown.js` `FENCE_RE` lookahead
+  `(?=\n|$)` → `(?=\r?\n|$)`), preventing writing suggestions inside fenced code blocks
+  and preventing YAML `---` inside fenced examples from splitting X threads while
+  preserving exact UTF-16 offsets, with regression tests in `tests/engine.test.js` and
+  `tests/platform-ir.test.js` (contributed by `@AlanQiang0418` in PR #19).
+
+See [the v2.2.2 release record](docs/v2.2.2-release.md) for verification receipts and
+remaining platform/human acceptance gates.
+
 ## [2.2.1] - 2026-12-24
 
 ### Fixed
