@@ -64,6 +64,12 @@ bottom-left toasts, X thread prefix-numbering copy fix, faster engine/UI runtime
 `1.5 / 1.8 / 4.2 ms`), and `spawn_blocking` hygiene in the desktop shell. See
 [the v2.2.1 release record](docs/v2.2.1-release.md).
 
+**v2.2.2** fixes Markdown closing backtick/tilde code-fence recognition before CRLF
+line endings (`src/engine/markdown.js`, contributed by `@AlanQiang0418` in PR #19),
+preventing writing suggestions inside fenced code blocks and stopping YAML `---`
+inside fenced examples from splitting X threads while preserving exact UTF-16 offsets.
+See [the v2.2.2 release record](docs/v2.2.2-release.md).
+
 Find (Cmd/Ctrl+F), bold/italic (Cmd/Ctrl+B / Cmd/Ctrl+I), and next/previous
 review note (F2 / Shift+F2) work from the keyboard. New articles start in Write
 mode. Preferences remain available while drafting.
@@ -109,15 +115,15 @@ and frontmatter Markdown handoff.
 
 ## Download & run
 
-Get [blunted v2.2.1](https://www.useblunted.com/) or download directly from
+Get [blunted v2.2.2](https://www.useblunted.com/) or download directly from
 [GitHub Releases](https://github.com/therawlogs/blunted/releases/latest): Mac Apple
 Silicon DMG, Windows x64 installer, or portable `index.html`. Checksums, CI artifact
-links, and publication details are in [the v2.2.1 release record](docs/v2.2.1-release.md).
+links, and publication details are in [the v2.2.2 release record](docs/v2.2.2-release.md).
 
 The Mac app is ad-hoc signed, without Developer ID signing or notarization.
 The Windows installer is unsigned. Compare downloads against the published
 SHA-256 checksums on [the v2.2 release page](https://www.useblunted.com/release-v2.2.html)
-and in [the v2.2.1 release record](docs/v2.2.1-release.md). See [Mac details](docs/mac-release.md) and
+and in [the v2.2.2 release record](docs/v2.2.2-release.md). See [Mac details](docs/mac-release.md) and
 [Windows details](docs/win-release.md) for platform limitations.
 
 For portable HTML, download `index.html` and open it locally in your browser.
